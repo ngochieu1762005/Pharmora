@@ -516,7 +516,7 @@ class Handler(BaseHTTPRequestHandler):
                 return {'audit':[dict(x) for x in c.execute('SELECT a.*,u.full_name actor FROM audit a LEFT JOIN users u ON a.actor_id=u.id WHERE a.pharmacy_id=? ORDER BY a.id DESC LIMIT 100',(ph,))]}
             if path=='/api/copilot/status':
                 settings=copilot.config(user['id'])
-                return {'configured':bool(settings),'model':settings[1] if settings else ''}
+                return {'configured':bool(settings)}
             if path=='/api/ocr/status':return ocr_status()
             if path=='/api/ai/status':
                 return {'inventory_forecast':'Thống kê từ lịch sử bán; chưa dùng mô hình ML đã huấn luyện',
@@ -830,17 +830,16 @@ class Handler(BaseHTTPRequestHandler):
             question=require_text(data.get('question'),'Nội dung tra cứu',2,300)
             settings=copilot.config(uid) if data.get('use_ai') is True else None
             task=None
-            notice=''
             if settings:
                 try:
                     self.rate_limit('ai:'+str(uid),8,60)
-                    task,notice=copilot.plan(question,*settings)
+                    task,reason=copilot.plan(question,*settings)
+                    if not task:print('Copilot:',reason,flush=True)
                 except ApiError:
-                    notice='Đã đạt giới hạn 8 lượt AI/phút.'
-            elif data.get('use_ai') is True:
-                notice='Tài khoản chưa được bật OpenRouter.'
-            result={'sources':[],'matches':[],'mode':'openrouter' if task else 'local',
-                    'notice':notice,'message':'','answer':''}
+                    pass
+            fallback=data.get('use_ai') is True and not task
+            result={'sources':[],'matches':[],'mode':'ai' if task else 'local',
+                    'notice':'AI tạm thời chưa khả dụng.' if fallback else '','message':'','answer':''}
             with database() as c:
                 if task and task['intent'] not in ('lookup','references'):
                     result['answer']=copilot.summary(c,ph,task,search_key)

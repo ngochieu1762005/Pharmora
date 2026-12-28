@@ -388,9 +388,9 @@ class ApiTests(unittest.TestCase):
         a=Client(self.base);a.register('router1@test.vn','Pharmacy A',True)
         b=Client(self.base);b.register('router2@test.vn','Pharmacy B')
         uid=a.get_me()[1]['user']['id']
-        options={'OPENROUTER_API_KEY':'unit-test-only','PHARMORA_AI_USER_IDS':str(uid)}
+        options={'OPENROUTER_MODEL':'private/test-model','OPENROUTER_API_KEY':'unit-test-only','PHARMORA_AI_USER_IDS':str(uid)}
         with patch.dict(server.os.environ,options),patch('copilot.http.client.HTTPSConnection') as http:
-            self.assertTrue(a.req('/api/copilot/status')[1]['configured'])
+            self.assertEqual(a.req('/api/copilot/status')[1],{'configured':True})
             self.assertFalse(b.req('/api/copilot/status')[1]['configured'])
             query={'question':'Thuốc nào cần nhập thêm?'}
             self.assertEqual(a.req('/api/copilot',query,'POST')[1]['mode'],'local')
@@ -402,7 +402,9 @@ class ApiTests(unittest.TestCase):
             result.read.return_value=json.dumps({'choices':[{'message':{'content':json.dumps(dict(intent='low',term='',days=1))}}]}).encode()
             status,report=a.req('/api/copilot',query,'POST')
             self.assertEqual(status,200)
-            self.assertEqual(report['mode'],'openrouter')
+            self.assertEqual(report['mode'],'ai')
+            self.assertNotIn('openrouter',str(report).lower())
+            self.assertNotIn('private/test-model',str(report))
             self.assertIn('Natri clorid',report['answer'])
             self.assertNotIn('unit-test-only',str(report))
             args=http.return_value.request.call_args.args
@@ -421,7 +423,9 @@ class ApiTests(unittest.TestCase):
             result.status=402
             query=dict(question='Paracetamol',use_ai=True)
             d=a.req('/api/copilot',query,'POST')[1]
-            self.assertIn('số dư',d['notice'])
+            self.assertTrue(d['notice'])
+            self.assertNotIn('openrouter',str(d).lower())
+            self.assertNotIn('số dư',str(d))
             self.assertEqual(d['matches'][0]['sellable'],96)
             result.status=200
             result.read.return_value=b'invalid'

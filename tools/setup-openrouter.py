@@ -58,11 +58,19 @@ def main():
     if not re.fullmatch(r'sk-or-[A-Za-z0-9_-]{20,}',key):sys.exit('Sai định dạng khóa OpenRouter.')
     env=Path('/etc/pharmora/openrouter.env')
     unit=Path('/etc/systemd/system/pharmora.service.d/50-openrouter.conf')
-    write_file(env,f'OPENROUTER_API_KEY={key}\nPHARMORA_AI_USER_IDS={row[0]}\nOPENROUTER_MODEL=openai/gpt-4.1-mini\n')
+    model=os.getenv('OPENROUTER_MODEL','').strip()
+    if not model and env.exists():
+        model=next((line.partition('=')[2].strip() for line in env.read_text().splitlines()
+                    if line.startswith('OPENROUTER_MODEL=')),'')
+    if not model:
+        model=prompt('Ma mo hinh (nha-cung-cap/ten-mo-hinh): ')
+    if not re.fullmatch(r'[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.:/-]+',model):
+        sys.exit('Ma mo hinh khong hop le.')
+    write_file(env,f'OPENROUTER_API_KEY={key}\nPHARMORA_AI_USER_IDS={row[0]}\nOPENROUTER_MODEL={model}\n')
     write_file(unit,'[Service]\nEnvironmentFile='+str(env)+'\n')
     for args in (['daemon-reload'],['restart','pharmora'],['is-active','pharmora']):
         subprocess.run(['systemctl',*args],check=True)
-    print('Đã cấu hình. Mở Trợ lý dược sĩ, tích Dùng AI qua OpenRouter và gửi câu hỏi để kiểm tra API.')
+    print('Đã cấu hình. Mở Trợ lý dược sĩ, tích Hỗ trợ bằng AI và gửi câu hỏi để kiểm tra API.')
 
 
 if __name__=='__main__':

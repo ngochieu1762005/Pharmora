@@ -4,7 +4,6 @@ import json
 import os
 from datetime import date,timedelta
 
-MODEL='openai/gpt-4.1-mini'
 INTENTS=('lookup','low','expiry','expired','hold','revenue','references','unsupported')
 SCHEMA={
     'type':'object','additionalProperties':False,
@@ -30,7 +29,8 @@ def config(uid):
     key=os.getenv('OPENROUTER_API_KEY','').strip()
     ids=os.getenv('PHARMORA_AI_USER_IDS','').split(',')
     if not key or str(uid) not in {i.strip() for i in ids}:return None
-    return key,os.getenv('OPENROUTER_MODEL','').strip() or MODEL
+    model=os.getenv('OPENROUTER_MODEL','').strip()
+    return (key,model) if model else None
 
 
 def plan(question,key,model):

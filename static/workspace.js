@@ -311,8 +311,8 @@ async function checkout(){
  }finally{S.checkoutPending=false;if(checkoutBtn?.isConnected){checkoutBtn.disabled=false;checkoutBtn.textContent='Hoàn tất đơn bán ↗'}}
 }
 function copilotReply(d){
-  const lines=[d.mode==='openrouter'?'OpenRouter hiểu câu hỏi · Dữ liệu nội bộ':'Tra cứu nội bộ'];
-  if(d.notice)lines.push(d.notice+' Đã chuyển về tìm kiếm trong danh mục và tài liệu.');
+  const lines=[];
+  if(d.notice)lines.push('AI tạm thời chưa khả dụng. Đang dùng kết quả tìm kiếm tại nhà thuốc.');
   if(d.answer)lines.push(d.answer);
   for(const p of d.matches){
     lines.push([p.name,p.strength,p.active].filter(Boolean).join(' · ')+(p.requires_rx?' · Rx':'')+
@@ -334,19 +334,17 @@ async function copilotPage(){
     '<button class="ws-btn soft" id="clearChat">Xóa hội thoại</button>')}
   <div class="ws-copilot-layout"><section class="ws-card ws-panel copilot-chat">
     <div class="ws-card-top"><h2 class="ws-section-title">✳ Copilot</h2>
-    <span class="pill green" id="copilotMode">Nội bộ</span></div>
+</div>
     <div class="copilot-msgs" id="chatMessages" role="log" aria-live="polite"></div>
     <form id="copilotForm" class="copilot-compose"><input class="ws-input" id="copilotText" aria-label="Câu hỏi" autocomplete="off" maxlength="300" required>
     <button class="ws-btn" id="askCopilot">Gửi ↗</button></form>
   </section><aside class="ws-card ws-panel">
-    <h2 class="ws-section-title">Chế độ tra cứu</h2>
-    ${info.configured?`<label class="ws-check"><input id="useRouter" type="checkbox"> Dùng AI qua OpenRouter</label>
-    <p class="pv-note">${esc(info.model)} · Có thể tính phí. Khi bật, chỉ câu hỏi hiện tại được gửi đến OpenRouter và nhà cung cấp mô hình. Tồn kho và tài liệu được tra cứu tại máy chủ.</p>`:
-    '<p class="pv-note">Tìm kiếm nội bộ đang hoạt động. Tài khoản chưa được cấu hình OpenRouter.</p>'}
+    ${info.configured?`<label class="ws-check"><input id="useAI" type="checkbox"> Hỗ trợ bằng AI</label>
+    <p class="pv-note">Khi bật, câu hỏi được gửi đến dịch vụ AI bên ngoài.</p>`:''}
     <h2 class="ws-section-title">Thử hỏi</h2><div class="pv-presets" id="askExamples"></div>
-    <div class="ws-banner warn">Không nhập thông tin bệnh nhân, mật khẩu hay khóa API. Copilot không tư vấn điều trị hoặc tự thay đổi dữ liệu.</div>
+    <div class="ws-banner warn">Không nhập thông tin bệnh nhân hoặc dữ liệu nhạy cảm. Copilot không tư vấn điều trị.</div>
   </aside></div>`);
-  const input=$('#copilotText'),log=$('#chatMessages'),toggle=$('#useRouter'),clear=$('#clearChat');
+  const input=$('#copilotText'),log=$('#chatMessages'),toggle=$('#useAI'),clear=$('#clearChat');
   const render=()=>{
     if(!log.isConnected)return;
     log.innerHTML=S.messages.length?S.messages.map(m=>`<div style="white-space:pre-wrap;overflow-wrap:anywhere" class="msg ${m.role==='user'?'user':'bot'}">${esc(m.text)}</div>`).join(''):
@@ -357,7 +355,6 @@ async function copilotPage(){
   };
   const examples=()=>{
     const ai=toggle?.checked;
-    $('#copilotMode').textContent=ai?'OpenRouter · '+info.model:'Nội bộ';
     input.placeholder=ai?'Hỏi về kho hoặc doanh thu…':'Tên thuốc, số lô, từ khóa…';
     const choices=ai?['Paracetamol còn bao nhiêu?','Lô nào hết hạn trong 30 ngày tới?','Thuốc nào dưới ngưỡng tồn?','Doanh thu 7 ngày qua?']:['Paracetamol','Vitamin C','PAR-0427'];
     const box=$('#askExamples');
@@ -383,7 +380,7 @@ async function copilotPage(){
     S.messages=S.messages.slice(-30);
     render();
     try{reply.text=copilotReply(await api('/api/copilot','POST',{question,use_ai}))}
-    catch(err){reply.text='Tra cứu không thành công. '+err.message}
+    catch(err){reply.text='Chưa thể tra cứu. Vui lòng thử lại.'}
     finally{
       S.asking=false;
       if(log.isConnected)render();
