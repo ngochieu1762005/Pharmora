@@ -4,6 +4,7 @@ Python standard library only. Security/compliance verification required before r
 No online clinical or regulatory integrations are implied.
 """
 import argparse
+import copilot
 import unicodedata
 import base64
 import binascii
@@ -513,6 +514,9 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/audit':
                 self.require(admin=True)
                 return {'audit':[dict(x) for x in c.execute('SELECT a.*,u.full_name actor FROM audit a LEFT JOIN users u ON a.actor_id=u.id WHERE a.pharmacy_id=? ORDER BY a.id DESC LIMIT 100',(ph,))]}
+            if path=='/api/copilot/status':
+                settings=copilot.config(user['id'])
+                return {'configured':bool(settings),'model':settings[1] if settings else ''}
             if path=='/api/ocr/status':return ocr_status()
             if path=='/api/ai/status':
                 return {'inventory_forecast':'Thống kê từ lịch sử bán; chưa dùng mô hình ML đã huấn luyện',
@@ -824,23 +828,46 @@ class Handler(BaseHTTPRequestHandler):
             return {'ok':True,'id':rid,'matched':matched},None
         if path=='/api/copilot':
             question=require_text(data.get('question'),'Nội dung tra cứu',2,300)
+            settings=copilot.config(uid) if data.get('use_ai') is True else None
+            task=None
+            notice=''
+            if settings:
+                try:
+                    self.rate_limit('ai:'+str(uid),8,60)
+                    task,notice=copilot.plan(question,*settings)
+                except ApiError:
+                    notice='Đã đạt giới hạn 8 lượt AI/phút.'
+            elif data.get('use_ai') is True:
+                notice='Tài khoản chưa được bật OpenRouter.'
+            result={'sources':[],'matches':[],'mode':'openrouter' if task else 'local',
+                    'notice':notice,'message':'','answer':''}
             with database() as c:
-                rows=c.execute('SELECT * FROM products WHERE pharmacy_id=?',(ph,)).fetchall()
-                query=search_key(question)
+                if task and task['intent'] not in ('lookup','references'):
+                    result['answer']=copilot.summary(c,ph,task,search_key)
+                    return result,None
+                term=(task and task['term'].strip()) or question
+                result['sources']=reference_matches(c,ph,term)
+                if task and task['intent']=='references':
+                    if not result['sources']:result['answer']='Không tìm thấy đoạn phù hợp trong tài liệu của nhà thuốc.'
+                    return result,None
+                query=search_key(term)
+                tokens=[s for s in re.split(r'\W+',query) if len(s)>=3 and s not in ('thuoc','con','bao','nhieu','ton','kho','cho','toi','kiem','tra')]
+                rows=c.execute('SELECT * FROM products WHERE pharmacy_id=? ORDER BY name,id',(ph,)).fetchall()
+                lot_ids={x[0] for x in c.execute('SELECT product_id FROM batches WHERE pharmacy_id=? AND lot=? COLLATE NOCASE',(ph,term))}
                 def catalog_key(r):
                     return search_key(' '.join(r[k] for k in ('name','active','sku','barcode','strength')))
-                matches=[r for r in rows if query in catalog_key(r)]
-                if not matches:
-                    tokens=[s for s in re.split(r'\W+',query) if len(s)>=3 and s not in ('thuoc','con','bao','nhieu','ton','kho','cho','toi','kiem','tra')]
+                matches=[r for r in rows if query in catalog_key(r) or r['id'] in lot_ids]
+                if not matches and not task:
                     matches=[r for r in rows if any(t in catalog_key(r) for t in tokens)]
-                sources=reference_matches(c,ph,question)
-                responses=[]
                 for r in matches[:4]:
-                    b=c.execute('SELECT lot,expires,qty,status FROM batches WHERE product_id=? AND pharmacy_id=?',(r['id'],ph)).fetchall()
-                    responses.append({'name':r['name'],'active':r['active'],'strength':r['strength'],'form':r['form'],
-                                      'requires_rx':bool(r['requires_rx']), 'lots':[dict(x) for x in b],
-                                      'sellable':sum(x['qty'] for x in b if x['expires']>=date.today().isoformat() and x['status']=='active')})
-            return {'sources':sources,'matches':responses,'message':'Tra cứu danh mục và tồn kho nội bộ; chưa xác minh thông tin lâm sàng hoặc tương tác thuốc. Dược sĩ phải kiểm tra nguồn chuyên môn đáng tin cậy và đơn thuốc.'},None
+                    lots=c.execute('SELECT lot,expires,qty,status FROM batches WHERE product_id=? AND pharmacy_id=? AND qty>0 ORDER BY expires,id',(r['id'],ph)).fetchall()
+                    today=date.today().isoformat()
+                    result['matches'].append({'name':r['name'],'active':r['active'],'strength':r['strength'],'form':r['form'],
+                        'requires_rx':bool(r['requires_rx']),'price':r['price'],'unit':r['unit'],
+                        'lots':[{**dict(x),'expired':x['expires']<today} for x in lots],
+                        'sellable':sum(x['qty'] for x in lots if x['expires']>=today and x['status']=='active')})
+                if len(matches)>4:result['message']=f'Hiển thị 4/{len(matches)} sản phẩm. Hãy nhập tên hoặc mã cụ thể hơn.'
+            return result,None
         if path=='/api/ocr':
             src=data.get('image_data','')
             if not isinstance(src,str) or not re.match(r'^data:image/(png|jpeg|webp);base64,',src,re.I):

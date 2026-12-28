@@ -27,7 +27,7 @@ Expand-Archive -Path $zip -DestinationPath (Join-Path $stage "source") -Force
 $folder = Get-ChildItem (Join-Path $stage "source") -Directory | Select-Object -First 1
 if (!$folder) { throw "Downloaded GitHub ZIP does not contain source" }
 $src = $folder.FullName
-foreach ($file in @("server.py","test_app.py","static\app.css","tools\build_assets.py")) {
+foreach ($file in @("server.py","copilot.py","test_app.py","static\app.css","tools\build_assets.py")) {
     if (!(Test-Path (Join-Path $src $file))) {
         throw "Missing required source: $file"
     }
@@ -39,7 +39,7 @@ try {
     & $python "tools\build_assets.py" --check
     if ($LASTEXITCODE -ne 0) { throw "CSS bundle verification failed" }
 
-    & $python -m py_compile server.py test_app.py
+    & $python -m py_compile server.py copilot.py test_app.py
     if ($LASTEXITCODE -ne 0) { throw "Python syntax check failed" }
 
     & $python -m unittest -v test_app.py
@@ -56,6 +56,7 @@ if (Test-Path $db) {
     if ($LASTEXITCODE -ne 0) { throw "SQLite backup failed. Current site not touched." }
 }
 Copy-Item (Join-Path $site "server.py") (Join-Path $backup "server.py") -Force
+if (Test-Path (Join-Path $site "copilot.py")) { Copy-Item (Join-Path $site "copilot.py") (Join-Path $backup "copilot.py") -Force }
 if (Test-Path (Join-Path $site "test_app.py")) {
     Copy-Item (Join-Path $site "test_app.py") (Join-Path $backup "test_app.py") -Force
 }
@@ -83,6 +84,7 @@ try {
     Write-Host "5/6 Installing verified application files..." -ForegroundColor Cyan
     $changed = $true
     Copy-Item (Join-Path $src "server.py") (Join-Path $site "server.py") -Force
+    Copy-Item (Join-Path $src "copilot.py") (Join-Path $site "copilot.py") -Force
     Copy-Item (Join-Path $src "test_app.py") (Join-Path $site "test_app.py") -Force
 
     foreach ($directory in @("static","tools")) {
@@ -121,6 +123,7 @@ catch {
         Write-Warning "Restoring previous application code. SQLite remains unchanged."
         if (Test-Path (Join-Path $backup "server.py")) {
             Copy-Item (Join-Path $backup "server.py") (Join-Path $site "server.py") -Force
+            if (Test-Path (Join-Path $backup "copilot.py")) { Copy-Item (Join-Path $backup "copilot.py") (Join-Path $site "copilot.py") -Force }
         }
         if (Test-Path (Join-Path $backup "test_app.py")) {
             Copy-Item (Join-Path $backup "test_app.py") (Join-Path $site "test_app.py") -Force

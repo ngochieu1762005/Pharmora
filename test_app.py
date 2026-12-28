@@ -383,4 +383,67 @@ class ApiTests(unittest.TestCase):
         server.init_database()
         self.assertEqual(client.req('/api/me')[1]['user']['pharmacy_name'],'Bản chụp')
 
+    def test_openrouter_is_opt_in_and_scoped(self):
+        from unittest.mock import patch
+        a=Client(self.base);a.register('router1@test.vn','Pharmacy A',True)
+        b=Client(self.base);b.register('router2@test.vn','Pharmacy B')
+        uid=a.get_me()[1]['user']['id']
+        options={'OPENROUTER_API_KEY':'unit-test-only','PHARMORA_AI_USER_IDS':str(uid)}
+        with patch.dict(server.os.environ,options),patch('copilot.http.client.HTTPSConnection') as http:
+            self.assertTrue(a.req('/api/copilot/status')[1]['configured'])
+            self.assertFalse(b.req('/api/copilot/status')[1]['configured'])
+            query={'question':'Thuốc nào cần nhập thêm?'}
+            self.assertEqual(a.req('/api/copilot',query,'POST')[1]['mode'],'local')
+            query['use_ai']=True
+            self.assertEqual(b.req('/api/copilot',query,'POST')[1]['mode'],'local')
+            http.assert_not_called()
+            result=http.return_value.getresponse.return_value
+            result.status=200
+            result.read.return_value=json.dumps({'choices':[{'message':{'content':json.dumps(dict(intent='low',term='',days=1))}}]}).encode()
+            status,report=a.req('/api/copilot',query,'POST')
+            self.assertEqual(status,200)
+            self.assertEqual(report['mode'],'openrouter')
+            self.assertIn('Natri clorid',report['answer'])
+            self.assertNotIn('unit-test-only',str(report))
+            args=http.return_value.request.call_args.args
+            self.assertEqual(args[1],'/api/v1/chat/completions')
+            payload=json.loads(args[2])
+            self.assertEqual(payload['messages'][1]['content'],query['question'])
+            self.assertTrue(payload['provider']['zdr'])
+            self.assertNotIn('Natri clorid',str(payload))
+            self.assertNotIn('router1@test.vn',str(payload))
+
+    def test_openrouter_fallbacks(self):
+        from unittest.mock import patch
+        a=Client(self.base);a.register('router3@test.vn','Pharmacy C',True)
+        with patch('copilot.config',return_value=('unit-test-only','example')),patch('copilot.http.client.HTTPSConnection') as http:
+            result=http.return_value.getresponse.return_value
+            result.status=402
+            query=dict(question='Paracetamol',use_ai=True)
+            d=a.req('/api/copilot',query,'POST')[1]
+            self.assertIn('số dư',d['notice'])
+            self.assertEqual(d['matches'][0]['sellable'],96)
+            result.status=200
+            result.read.return_value=b'invalid'
+            self.assertEqual(a.req('/api/copilot',query,'POST')[1]['mode'],'local')
+            http.return_value.request.side_effect=TimeoutError()
+            self.assertEqual(a.req('/api/copilot',query,'POST')[1]['mode'],'local')
+
+    def test_copilot_local_calculations(self):
+        from unittest.mock import patch
+        a=Client(self.base);a.register('router4@test.vn','Pharmacy D',True)
+        b=Client(self.base);b.register('router5@test.vn','Pharmacy E')
+        p=a.req('/api/products')[1]['products'][0]
+        self.assertEqual(a.req('/api/sales',dict(pharmacist_verified=True,items=[dict(product_id=p['id'],qty=2)]),'POST')[0],201)
+        with patch('copilot.config',return_value=('unit-test-only','example')),patch('copilot.plan') as plan:
+            def ask(client,intent):
+                plan.return_value=(dict(intent=intent,term='',days=30),'')
+                return client.req('/api/copilot',dict(question='Tra cứu',use_ai=True),'POST')[1]['answer']
+            self.assertIn('13.000',ask(a,'revenue'))
+            self.assertIn('0 đơn',ask(b,'revenue'))
+            self.assertIn('Vitamin C',ask(a,'expiry'))
+            self.assertIn('Cetirizine',ask(a,'expired'))
+            self.assertNotIn('Vitamin C',ask(b,'expiry'))
+            self.assertIn('không chẩn đoán',ask(a,'unsupported'))
+
 if __name__=='__main__':unittest.main()

@@ -73,7 +73,7 @@ function changePage(p,updateHistory=true){
 async function refreshProducts(){S.products=(await api('/api/products')).products}
 async function refreshCustomers(){S.customers=(await api('/api/customers')).customers}
 function alertMarkup(a){return `<div class="ws-alert-row"><span class="alert-symbol ${a.severity==='danger'?'danger':''}">${a.severity==='danger'?'!':'◷'}</span><div><b>${esc(a.title)}</b><small>${esc(a.detail)}</small></div></div>`}
-async function renderPage(){switch(S.page){case 'reports':await periodPage();break;case 'movements':await periodPage(true);break;case 'references':await referencesPage();break;case 'overview':await overview();break;case 'inventory':await inventory();break;case 'sales':await salesPage();break;case 'copilot':copilotPage();break;case 'forecast':await forecastPage();break;case 'alerts':await alertPage();break;case 'customers':await customersPage();break;case 'history':await historyPage();break;case 'settings':await settingsPage();break}}
+async function renderPage(){switch(S.page){case 'reports':await periodPage();break;case 'movements':await periodPage(true);break;case 'references':await referencesPage();break;case 'overview':await overview();break;case 'inventory':await inventory();break;case 'sales':await salesPage();break;case 'copilot':await copilotPage();break;case 'forecast':await forecastPage();break;case 'alerts':await alertPage();break;case 'customers':await customersPage();break;case 'history':await historyPage();break;case 'settings':await settingsPage();break}}
 async function overview(){const viewVersion=S.renderVersion;const [d]=await Promise.all([api('/api/dashboard'),refreshProducts()]);S.alerts=d.alerts;const m=d.metrics;const daily=new Map(d.daily.map(x=>[x.day,Number(x.amount)]));const dates=[...Array(7)].map((_,i)=>{const x=new Date();x.setDate(x.getDate()-6+i);return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')});const amounts=dates.map(x=>daily.get(x)||0),max=Math.max(...amounts,1);const points=amounts.map((n,i)=>`${22+i*75},${170-140*n/max}`).join(' ');if(viewVersion!==S.renderVersion)return;pageMount(`${buttons('Tổng quan hôm nay',S.user.pharmacy_name,`<button class="ws-btn soft" id="exportBtn">↓ Xuất CSV</button><button class="ws-btn" id="goSale">＋ Tạo đơn bán</button>`)}<div class="ws-statgrid">${metric('Doanh thu hôm nay',money(m.revenue_today),'Từ giao dịch đã ghi nhận','↗')}${metric('Đơn bán hôm nay',m.orders_today,'Đơn hàng hoàn tất','▤')}${metric('Số mã sản phẩm',m.products,'Tổng số đơn vị: '+m.stock_units,'▣')}${metric('Cảnh báo cần xử lý',d.alerts.length,'Tồn thấp, hạn dùng và cách ly','◷',true)}</div><div class="ws-grid-2"><section class="ws-card ws-graph"><div class="ws-card-top"><h2 class="ws-section-title">Doanh thu 7 ngày gần đây</h2><span class="pill green">${money(amounts.reduce((sum,n)=>sum+n,0))}</span></div>${amounts.some(Boolean)?`<svg viewBox="0 0 500 200" preserveAspectRatio="none" role="img" aria-label="Biểu đồ doanh thu 7 ngày"><path d="M20 30H480 M20 100H480 M20 170H480" stroke="#e6eee9" stroke-dasharray="5 5"/><defs><linearGradient id="weekly" x2="0" y2="1"><stop stop-color="#0bad89" stop-opacity=".25"/><stop offset="1" stop-color="#0bad89" stop-opacity=".02"/></linearGradient></defs><polygon points="22,170 ${points} 472,170" fill="url(#weekly)"/><polyline fill="none" stroke="#078373" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" points="${points}"/>${amounts.map((v,i)=>`<circle cx="${22+i*75}" cy="${170-140*v/max}" r="4" fill="#17a989"><title>${money(v)}</title></circle>`).join('')}<text x="22" y="194" font-size="10" fill="#95a69b">${dateText(dates[0])}</text><text x="420" y="194" font-size="10" fill="#95a69b">${dateText(dates[6])}</text></svg>`:`<div class="pv-empty"><svg width="76" height="50" viewBox="0 0 76 50" aria-hidden="true"><path d="M4 46h68" stroke="#9ebfb9" stroke-width="2"/><path d="M15 37V26M30 37V14M45 37V22M60 37V7" stroke="#46b49d" stroke-width="9" stroke-linecap="round"/></svg><b>Chưa có doanh thu trong 7 ngày qua</b><span>Doanh thu sẽ hiển thị khi bạn hoàn tất đơn bán.</span><button class="ws-btn soft" id="emptySale">Tạo đơn bán</button></div>`}</section><section class="ws-card ws-alerts"><div class="ws-card-top"><h2 class="ws-section-title">Việc cần chú ý</h2><button id="goAlerts" class="ws-small-button">Xem tất cả ↗</button></div>${d.alerts.length?d.alerts.slice(0,5).map(alertMarkup).join(''):zeroState('Không có cảnh báo','Chưa phát hiện sự cố từ dữ liệu hiện có.')}</section></div><section class="ws-card ws-table-card"><div class="ws-card-top"><h2 class="ws-section-title">Hoạt động gần đây</h2><span class="ws-count-info">Nhật ký thay đổi được lưu phía máy chủ</span></div><div class="ws-table-wrap"><table class="ws-table"><thead><tr><th>THỜI GIAN</th><th>SỰ KIỆN</th><th>CHI TIẾT</th></tr></thead><tbody>${d.recent_activity.map(a=>`<tr><td>${esc(a.created_at.slice(0,16).replace('T',' '))}</td><td>${esc(a.action)}</td><td>${esc(trunc(a.detail,110))}</td></tr>`).join('')||'<tr><td colspan="3">Chưa có sự kiện.</td></tr>'}</tbody></table></div></section>`);
 const destinations=['reports','history','inventory','alerts'];
 $$('.ws-statgrid .ws-stat').forEach((card,i)=>{
@@ -310,7 +310,88 @@ async function checkout(){
   notify(e.message,true);
  }finally{S.checkoutPending=false;if(checkoutBtn?.isConnected){checkoutBtn.disabled=false;checkoutBtn.textContent='Hoàn tất đơn bán ↗'}}
 }
-function copilotPage(){pageMount(`${buttons('Trợ lý dược sĩ','Trợ lý tra cứu dữ liệu nội bộ cho dược sĩ; không phải AI tư vấn lâm sàng.',`<span class="pill orange">HỖ TRỢ QUY TẮC / DEMO</span>`)}<div class="ws-copilot-layout"><section class="ws-card ws-panel copilot-chat"><div class="ws-card-top"><h2 class="ws-section-title">✳ Trợ lý nhà thuốc</h2><span class="pill green">Danh mục nội bộ</span></div><div class="copilot-msgs" id="chatMessages">${S.messages.length?S.messages.map(m=>`<div style="white-space:pre-line" class="msg ${m.role==='user'?'user':'bot'}">${esc(m.text)}</div>`).join(''):`<div class="msg bot">Xin chào! Tôi có thể tra cứu thuốc, hoạt chất, lô và số lượng còn bán được trong nhà thuốc. Bạn thử hỏi: “Paracetamol còn bao nhiêu?”<br><br>Lưu ý: Hiện chưa có nguồn dữ liệu đã thẩm định để kết luận tương tác thuốc, liều dùng hoặc chống chỉ định.</div>`}</div><form id="copilotForm" class="copilot-compose"><input class="ws-input" id="copilotText" placeholder="Tra cứu tên thuốc hoặc hoạt chất..." maxlength="300" required><button class="ws-btn">Gửi ↗</button></form></section><aside class="ws-card ws-panel"><h2 class="ws-section-title">Phạm vi hỗ trợ</h2><div class="ws-alert-row"><span class="alert-symbol">✓</span><div><b>Tra cứu danh mục nội bộ</b><small>Hoạt chất, hàm lượng, số lô, tồn kho</small></div></div><div class="ws-alert-row"><span class="alert-symbol">✓</span><div><b>Đối chiếu tình trạng kho</b><small>Cách ly, hạn dùng và số lượng có thể bán</small></div></div><div class="ws-alert-row"><span class="alert-symbol danger">!</span><div><b>Tương tác & kiểm tra lâm sàng</b><small>Chưa tích hợp dữ liệu dược đã kiểm định; không tự kết luận</small></div></div><div class="ws-banner warn">Copilot không thay thế dược sĩ. Không nhập thông tin bệnh nhân cá nhân vào truy vấn của bản demo.</div><div class="ws-count-info">Dữ liệu phản hồi xuất phát từ danh mục thuốc trong SQLite, không có ChatGPT hoặc nhà cung cấp AI bên ngoài.</div></aside></div>`);$('#copilotForm').onsubmit=async e=>{e.preventDefault();const question=$('#copilotText').value.trim();if(!question)return;S.messages.push({role:'user',text:question});S.messages.push({role:'bot',text:'Đang tra cứu...'});copilotPage();try{const d=await api('/api/copilot','POST',{question});let reply=d.matches.length?d.matches.map(p=>`${p.name} · ${p.active} ${p.strength}\nTồn có thể bán: ${p.sellable}. ${p.requires_rx?'Thuốc kê đơn (Rx).':''}\nLô: ${p.lots.map(b=>b.lot+' ('+b.expires+', '+b.qty+', '+(b.status==='active'?'bình thường':'cách ly')+')').join('; ')||'Chưa có'}`).join('\n\n'):'Không tìm thấy thuốc phù hợp trong danh mục nội bộ.';for(const source of d.sources||[])reply+='\n\n'+source.title+' · trang '+source.page+'\n'+source.excerpt;S.messages[S.messages.length-1]={role:'bot',text:reply+'\n\n'+d.message};}catch(err){S.messages[S.messages.length-1]={role:'bot',text:'Tra cứu không thành công: '+err.message}}copilotPage();$('#chatMessages').scrollTop=$('#chatMessages').scrollHeight}}
+function copilotReply(d){
+  const lines=[d.mode==='openrouter'?'OpenRouter hiểu câu hỏi · Dữ liệu nội bộ':'Tra cứu nội bộ'];
+  if(d.notice)lines.push(d.notice+' Đã chuyển về tìm kiếm trong danh mục và tài liệu.');
+  if(d.answer)lines.push(d.answer);
+  for(const p of d.matches){
+    lines.push([p.name,p.strength,p.active].filter(Boolean).join(' · ')+(p.requires_rx?' · Rx':'')+
+      '\nCó thể bán: '+p.sellable+' '+p.unit+' · '+money(p.price)+'/'+p.unit+
+      p.lots.map(b=>'\n• '+b.lot+' · '+b.qty+' '+p.unit+' · HSD '+dateText(b.expires)+
+        (b.expired?' · hết hạn':'')+(b.status==='quarantine'?' · cách ly':'')).join(''));
+  }
+  for(const x of d.sources)lines.push(x.title+' · trang '+x.page+'\n'+x.excerpt);
+  if(!d.matches.length&&!d.sources.length&&!d.answer)lines.push('Không thấy kết quả. Hãy thử tên thuốc, mã vạch hoặc từ khóa trong tài liệu.');
+  if(d.message)lines.push(d.message);
+  return lines.join('\n\n');
+}
+
+async function copilotPage(){
+  const version=S.renderVersion;
+  const info=await api('/api/copilot/status').catch(()=>({configured:false}));
+  if(S.renderVersion!==version)return;
+  pageMount(`${buttons('Trợ lý dược sĩ','Tìm thuốc, đối chiếu tồn kho và tra cứu tài liệu.',
+    '<button class="ws-btn soft" id="clearChat">Xóa hội thoại</button>')}
+  <div class="ws-copilot-layout"><section class="ws-card ws-panel copilot-chat">
+    <div class="ws-card-top"><h2 class="ws-section-title">✳ Copilot</h2>
+    <span class="pill green" id="copilotMode">Nội bộ</span></div>
+    <div class="copilot-msgs" id="chatMessages" role="log" aria-live="polite"></div>
+    <form id="copilotForm" class="copilot-compose"><input class="ws-input" id="copilotText" aria-label="Câu hỏi" autocomplete="off" maxlength="300" required>
+    <button class="ws-btn" id="askCopilot">Gửi ↗</button></form>
+  </section><aside class="ws-card ws-panel">
+    <h2 class="ws-section-title">Chế độ tra cứu</h2>
+    ${info.configured?`<label class="ws-check"><input id="useRouter" type="checkbox"> Dùng AI qua OpenRouter</label>
+    <p class="pv-note">${esc(info.model)} · Có thể tính phí. Khi bật, chỉ câu hỏi hiện tại được gửi đến OpenRouter và nhà cung cấp mô hình. Tồn kho và tài liệu được tra cứu tại máy chủ.</p>`:
+    '<p class="pv-note">Tìm kiếm nội bộ đang hoạt động. Tài khoản chưa được cấu hình OpenRouter.</p>'}
+    <h2 class="ws-section-title">Thử hỏi</h2><div class="pv-presets" id="askExamples"></div>
+    <div class="ws-banner warn">Không nhập thông tin bệnh nhân, mật khẩu hay khóa API. Copilot không tư vấn điều trị hoặc tự thay đổi dữ liệu.</div>
+  </aside></div>`);
+  const input=$('#copilotText'),log=$('#chatMessages'),toggle=$('#useRouter'),clear=$('#clearChat');
+  const render=()=>{
+    if(!log.isConnected)return;
+    log.innerHTML=S.messages.length?S.messages.map(m=>`<div style="white-space:pre-wrap;overflow-wrap:anywhere" class="msg ${m.role==='user'?'user':'bot'}">${esc(m.text)}</div>`).join(''):
+      '<div class="msg bot">Nhập tên thuốc, mã sản phẩm hoặc số lô để kiểm tra dữ liệu của nhà thuốc.</div>';
+    log.scrollTop=log.scrollHeight;
+    $('#askCopilot').disabled=input.disabled=clear.disabled=Boolean(S.asking);
+    if(toggle)toggle.disabled=Boolean(S.asking);
+  };
+  const examples=()=>{
+    const ai=toggle?.checked;
+    $('#copilotMode').textContent=ai?'OpenRouter · '+info.model:'Nội bộ';
+    input.placeholder=ai?'Hỏi về kho hoặc doanh thu…':'Tên thuốc, số lô, từ khóa…';
+    const choices=ai?['Paracetamol còn bao nhiêu?','Lô nào hết hạn trong 30 ngày tới?','Thuốc nào dưới ngưỡng tồn?','Doanh thu 7 ngày qua?']:['Paracetamol','Vitamin C','PAR-0427'];
+    const box=$('#askExamples');
+    box.replaceChildren();
+    for(const choice of choices){
+      const b=document.createElement('button');
+      b.className='ws-small-button';b.textContent=choice;
+      b.onclick=()=>{if(!S.asking){input.value=choice;input.focus()}};
+      box.append(b);
+    }
+  };
+  if(toggle)toggle.onchange=examples;
+  examples();render();
+  clear.onclick=()=>{S.messages=[];render()};
+  $('#copilotForm').onsubmit=async event=>{
+    event.preventDefault();
+    const question=input.value.trim();
+    if(!question||S.asking)return;
+    const use_ai=Boolean(toggle?.checked);
+    S.asking=true;input.value='';
+    const reply={role:'bot',text:use_ai?'Đang phân tích câu hỏi…':'Đang tra cứu…'};
+    S.messages.push({role:'user',text:question},reply);
+    S.messages=S.messages.slice(-30);
+    render();
+    try{reply.text=copilotReply(await api('/api/copilot','POST',{question,use_ai}))}
+    catch(err){reply.text='Tra cứu không thành công. '+err.message}
+    finally{
+      S.asking=false;
+      if(log.isConnected)render();
+      else if(S.page==='copilot'&&S.refreshChat)S.refreshChat();
+    }
+  };
+  S.refreshChat=render;
+}
 async function forecastPage(){const viewVersion=S.renderVersion;const d=await api('/api/forecast?days='+S.forecastDays+'&lead='+S.forecastLead);if(viewVersion!==S.renderVersion)return;pageMount(`${buttons('Phân tích & dự báo nhu cầu','Gợi ý nhập bổ sung dựa trên lịch sử bán, cần được quản lý phê duyệt.',`<span class="pill orange">ƯỚC TÍNH THỐNG KÊ · CHƯA PHẢI ML</span>`)}<div class="ws-card ws-panel" style="margin-bottom:18px"><div class="ws-card-top"><h2 class="ws-section-title">Thiết lập kế hoạch nhập hàng</h2></div><div class="ws-action-row"><label style="font-size:11px">Kỳ dự báo <select id="forecastDays" class="ws-select"><option value="7">7 ngày</option><option value="14">14 ngày</option><option value="30">30 ngày</option></select></label><label style="font-size:11px">Thời gian giao hàng <select id="forecastLead" class="ws-select"><option value="3">3 ngày</option><option value="7">7 ngày</option><option value="14">14 ngày</option><option value="30">30 ngày</option></select></label><button class="ws-btn" id="forecastApply">Cập nhật dự báo</button></div><div class="ws-banner warn">${esc(d.disclaimer)}</div></div><section class="ws-card ws-table-card"><h2 class="ws-section-title">Đề xuất bổ sung tồn kho</h2><div class="ws-table-wrap"><table class="ws-table"><thead><tr><th>SẢN PHẨM</th><th>CÓ THỂ BÁN</th><th>ĐÃ BÁN / 30 NGÀY</th><th>NHU CẦU DỰ KIẾN</th><th>ĐỀ XUẤT NHẬP</th><th>ĐỘ TIN CẬY</th></tr></thead><tbody>${d.rows.map(p=>`<tr><td><b>${esc(p.name)}</b><div class="ws-forecast-bar"><span style="width:${Math.min(100,p.sold_30d*2)}%"></span></div></td><td>${p.stock}</td><td>${p.sold_30d}</td><td>${p.demand}</td><td><b>${p.suggested}</b></td><td><span class="pill ${p.confidence==='Tham khảo'?'green':'orange'}">${esc(p.confidence)}</span></td></tr>`).join('')||'<tr><td colspan="6">Chưa có sản phẩm.</td></tr>'}</tbody></table></div></section>`);$('#forecastDays').value=String(S.forecastDays);$('#forecastLead').value=String(S.forecastLead);$('#forecastApply').onclick=()=>{S.forecastDays=Number($('#forecastDays').value);S.forecastLead=Number($('#forecastLead').value);forecastPage().catch(loadError)}}
 async function alertPage(){const viewVersion=S.renderVersion;const [d,r]=await Promise.all([api('/api/dashboard'),api('/api/recalls')]);if(viewVersion!==S.renderVersion)return;pageMount(`${buttons('Rủi ro & kiểm soát chất lượng','Tự động nhận diện lô gần hạn, tồn kho thấp; cảnh báo thu hồi nhập thủ công.',isAdmin()?`<button class="ws-btn" id="newRecall">＋ Ghi nhận thu hồi</button>`:'')}<div class="ws-grid-2"><section class="ws-card ws-panel"><h2 class="ws-section-title">Cảnh báo đang hoạt động · ${d.alerts.length}</h2>${d.alerts.map(alertMarkup).join('')||zeroState('Không có cảnh báo','Tồn kho và hạn dùng đang trong mức cho phép.')}</section><section class="ws-card ws-panel"><h2 class="ws-section-title">Thông báo thu hồi nội bộ</h2>${r.recalls.map(x=>`<div class="ws-alert-row"><span class="alert-symbol danger">!</span><div><b>${esc(x.product_name||'Tất cả sản phẩm')} · Lô ${esc(x.lot)}</b><small>${esc(x.reason)} · Nguồn: ${esc(x.source)}</small></div></div>`).join('')||zeroState('Chưa có thông báo thu hồi','Chỉ ghi nhận thông báo đã được dược sĩ xác minh.')}</section></div><div class="ws-banner warn">PharmaVision AI chưa theo dõi cơ sở dữ liệu thu hồi thuốc theo thời gian thực. Không dựa vào bảng này làm nguồn cảnh báo duy nhất. Kiểm tra thông báo chính thức từ cơ quan quản lý và nhà cung cấp.</div>`);if($('#newRecall'))$('#newRecall').onclick=recallModal}
 async function recallModal(){await refreshProducts();showModal('Ghi nhận thông báo thu hồi',`<p>Nhập thông tin từ nguồn đã xác minh. Các lô trùng mã sẽ tự chuyển sang cách ly và không được xuất bán.</p><form id="recallForm"><label>Phạm vi sản phẩm</label><select name="product_id" class="ws-select"><option value="">Mọi sản phẩm có số lô trùng</option>${productOptions()}</select><label>Số lô bị thu hồi *</label><input name="lot" class="ws-input" required><label>Lý do / nội dung thông báo *</label><textarea name="reason" class="ws-textarea" minlength="5" required></textarea><label>Nguồn thông báo đã xác minh *</label><input name="source" class="ws-input" placeholder="Cơ quan, văn bản, hoặc nhà cung cấp" required><div class="modal-actions"><button type="button" class="ws-btn soft" id="cancelForm">Hủy</button><button class="ws-btn danger">Ghi nhận & cách ly lô</button></div></form>`,()=>{$('#cancelForm').onclick=closeModal;$('#recallForm').onsubmit=e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));if(d.product_id)d.product_id=Number(d.product_id);else d.product_id=null;runSave('/api/recalls',d,()=>alertPage())}})}
