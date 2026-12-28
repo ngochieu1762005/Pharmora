@@ -269,4 +269,31 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(client.req('/api/products/edit',{'id':other['id'],'name':'Thuốc barcode C','barcode':'8931234567891'},'POST')[0],409)
         self.assertEqual(client.req('/api/references',{'title':'Tài liệu lỗi','pdf':'invalid-base64!'},'POST')[0],400)
 
+    def test_available_and_history(self):
+        a=Client(self.base)
+        a.register('history@test.vn','Lịch sử')
+        pid=a.req('/api/products',dict(name='Thuốc thử',active='Sample',strength='10mg',price=10000,reorder_point=10),'POST')[1]['id']
+        for lot,expiry,qty in [('OLD','2020-01-01',20),('HOLD','2090-01-01',20),('GOOD','2090-01-01',5)]:
+            code,r=a.req('/api/stock/import',dict(product_id=pid,qty=qty,lot=lot,expires=expiry),'POST')
+            self.assertEqual(code,200,r)
+            if lot=='HOLD':
+                self.assertEqual(a.req('/api/stock/hold',dict(batch_id=r['batch_id'],hold=True,reason='Kiểm tra'),'POST')[0],200)
+        dash=a.req('/api/dashboard')[1]
+        self.assertEqual(dash['metrics']['stock_units'],45)
+        self.assertEqual(dash['metrics']['low_stock'],1)
+        self.assertTrue(any(x['type']=='low' for x in dash['alerts']))
+        self.assertEqual(a.req('/api/forecast')[1]['rows'][0]['stock'],5)
+        for qty in (1,2):
+            code,r=a.req('/api/sales',dict(pharmacist_verified=True,items=[dict(product_id=pid,qty=qty)]),'POST')
+            self.assertIn(code,[200,201],r)
+        r=a.req('/api/sales?size=1&page=2&q=good')[1]
+        self.assertEqual(r['stats']['revenue'],30000)
+        self.assertEqual(r['stats']['orders'],2)
+        self.assertEqual(r['sales'][0]['lines'][0]['qty'],1)
+        self.assertEqual(a.req('/api/sales?q=thuoc')[1]['stats']['orders'],2)
+        self.assertEqual(a.req('/',method='HEAD'),(200,b''))
+        self.assertEqual(a.req('/api/sales?q=hold')[1]['stats']['orders'],0)
+        self.assertEqual(a.req('/api/sales?size=0')[0],400)
+        self.assertEqual(a.req('/api/forecast?days=bad')[0],400)
+
 if __name__=='__main__':unittest.main()

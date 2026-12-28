@@ -4,6 +4,7 @@ Python standard library only. Security/compliance verification required before r
 No online clinical or regulatory integrations are implied.
 """
 import argparse
+import unicodedata
 import base64
 import binascii
 from contextlib import contextmanager
@@ -107,6 +108,8 @@ def init_database():
                 product_id INTEGER NOT NULL REFERENCES products(id), batch_id INTEGER NOT NULL REFERENCES batches(id),
                 qty INTEGER NOT NULL CHECK(qty>0), unit_price INTEGER NOT NULL CHECK(unit_price>=0)
             );
+            CREATE INDEX IF NOT EXISTS sales_by_pharmacy ON sales(pharmacy_id,id);
+            CREATE INDEX IF NOT EXISTS lines_by_sale ON sale_lines(sale_id);
             CREATE TABLE IF NOT EXISTS stock_moves (
                 id INTEGER PRIMARY KEY, pharmacy_id INTEGER NOT NULL REFERENCES pharmacies(id) ON DELETE CASCADE,
                 batch_id INTEGER NOT NULL REFERENCES batches(id), change_qty INTEGER NOT NULL,
@@ -178,6 +181,11 @@ def reference_matches(conn, pharmacy, question):
                     hits.sort(key=lambda hit: -hit[0])
                     del hits[3:]
     return [{'title':title,'page':page,'excerpt':excerpt} for _,title,page,excerpt in hits]
+
+
+def search_key(value):
+    text=unicodedata.normalize('NFD',(value or '').casefold().replace('đ','d'))
+    return ''.join(ch for ch in text if not unicodedata.combining(ch))
 
 
 def now():
@@ -265,7 +273,7 @@ class Handler(BaseHTTPRequestHandler):
         raw=json.dumps(payload,ensure_ascii=False,allow_nan=False).encode()
         self.send_response(status)
         self.headers_common('application/json; charset=utf-8',len(raw),extra)
-        self.wfile.write(raw)
+        if self.command!='HEAD':self.wfile.write(raw)
 
     def headers_common(self,ctype,length,extra=None):
         self.send_header('Content-Type',ctype)
@@ -344,6 +352,9 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute('ROLLBACK')
                 raise
 
+    def do_HEAD(self):
+        self.do_GET()
+
     def do_GET(self):
         try:
             path=urlsplit(self.path).path
@@ -357,8 +368,9 @@ class Handler(BaseHTTPRequestHandler):
             typ=mimetypes.guess_type(filename)[0] or 'text/plain'
             self.send_response(200)
             self.headers_common(typ+'; charset=utf-8',len(data))
-            self.wfile.write(data)
+            if self.command!='HEAD':self.wfile.write(data)
         except ApiError as e:self.reply(e.status,{'error':str(e)})
+        except ValueError as e:self.reply(400,{'error':str(e)})
         except Exception as e:
             print('GET unexpected:',repr(e))
             self.reply(500,{'error':'Lỗi máy chủ.'})
@@ -371,9 +383,7 @@ class Handler(BaseHTTPRequestHandler):
         user=self.require();ph=user['pharmacy_id']
         with database() as c:
             if path=='/api/dashboard':
-                products=c.execute('''SELECT p.id,p.name,p.reorder_point,COALESCE(SUM(b.qty),0) stock
-                         FROM products p LEFT JOIN batches b ON b.product_id=p.id
-                         WHERE p.pharmacy_id=? GROUP BY p.id''',(ph,)).fetchall()
+                products=stock_summary(c,ph)
                 today=date.today().isoformat()
                 low=sum(p['stock']<p['reorder_point'] for p in products)
                 expiry=c.execute('SELECT COUNT(*) FROM batches WHERE pharmacy_id=? AND qty>0 AND expires<=? AND status="active"',
@@ -383,7 +393,7 @@ class Handler(BaseHTTPRequestHandler):
                 recent=c.execute('SELECT id,total,created_at FROM sales WHERE pharmacy_id=? ORDER BY id DESC LIMIT 6',(ph,)).fetchall()
                 audit_recent=c.execute('SELECT action,detail,created_at FROM audit WHERE pharmacy_id=? ORDER BY id DESC LIMIT 6',(ph,)).fetchall()
                 alerts=make_alerts(c,ph)
-                return {'metrics':{'products':len(products),'stock_units':sum(p['stock'] for p in products),'low_stock':low,'expiry_risks':expiry,'revenue_today':revenue[0],'orders_today':revenue[1]},
+                return {'metrics':{'products':len(products),'stock_units':sum(p['physical'] for p in products),'low_stock':low,'expiry_risks':expiry,'revenue_today':revenue[0],'orders_today':revenue[1]},
                         'daily':[dict(x) for x in daily], 'recent_sales':[dict(x) for x in recent],
                         'recent_activity':[dict(x) for x in audit_recent], 'alerts':alerts, 'demo':bool(user['demo'])}
             if path=='/api/references':
@@ -409,13 +419,33 @@ class Handler(BaseHTTPRequestHandler):
                     WHERE s.customer_id=? AND s.pharmacy_id=? GROUP BY s.id ORDER BY s.id DESC LIMIT 50''',(cid,ph)).fetchall()
                 return {'history':[dict(x) for x in history]}
             if path=='/api/sales':
-                rows=c.execute('SELECT s.*,c.name customer_name,u.full_name operator FROM sales s LEFT JOIN customers c ON s.customer_id=c.id LEFT JOIN users u ON s.verified_by=u.id WHERE s.pharmacy_id=? ORDER BY s.id DESC LIMIT 150',(ph,)).fetchall()
-                lines=c.execute('''SELECT sl.*,p.name product_name,b.lot FROM sale_lines sl
-                        JOIN sales s ON s.id=sl.sale_id JOIN products p ON p.id=sl.product_id JOIN batches b ON b.id=sl.batch_id
-                        WHERE s.pharmacy_id=?''',(ph,)).fetchall()
+                page=number(params.get('page',['1'])[0],'Trang',1)
+                size=number(params.get('size',['150'])[0],'Số đơn mỗi trang',1,150)
+                query=params.get('q',[''])[0].strip().casefold()
+                if len(query)>100:raise ValueError('Từ khóa quá dài.')
+                c.create_function('fold',1,search_key)
+                source=''' FROM sales s LEFT JOIN customers c ON s.customer_id=c.id
+                    LEFT JOIN users u ON s.verified_by=u.id WHERE s.pharmacy_id=?'''
+                args=[ph]
+                if query:
+                    source+=" AND (instr(fold(c.name),?) OR instr(fold(s.prescription_code),?) OR instr(printf('pv-%05d',s.id),?) OR EXISTS (SELECT 1 FROM sale_lines l JOIN batches b ON b.id=l.batch_id JOIN products p ON p.id=l.product_id WHERE l.sale_id=s.id AND (instr(fold(b.lot),?) OR instr(fold(p.name),?))))"
+                    args.extend([search_key(query)]*5)
+                c.execute('BEGIN')
+                stats=c.execute('''SELECT COUNT(*) orders,COALESCE(SUM(s.total),0) revenue,
+                    COUNT(NULLIF(s.prescription_code,'')) rx,COUNT(s.customer_id) linked'''+source,args).fetchone()
+                page=min(page,max(1,(stats['orders']+size-1)//size))
+                rows=c.execute('SELECT s.*,c.name customer_name,u.full_name operator'+source+
+                    ' ORDER BY s.id DESC LIMIT ? OFFSET ?',args+[size,(page-1)*size]).fetchall()
                 group={}
-                for x in lines:group.setdefault(x['sale_id'],[]).append(dict(x))
-                return {'sales':[{**dict(r),'lines':group.get(r['id'],[])} for r in rows]}
+                if rows:
+                    ids=[r['id'] for r in rows]
+                    marks=','.join('?' for _ in ids)
+                    lines=c.execute(f'''SELECT sl.*,p.name product_name,b.lot FROM sale_lines sl
+                        JOIN products p ON p.id=sl.product_id JOIN batches b ON b.id=sl.batch_id
+                        WHERE sl.sale_id IN ({marks}) ORDER BY sl.sale_id,b.expires,b.id''',ids)
+                    for x in lines:group.setdefault(x['sale_id'],[]).append(dict(x))
+                return {'stats':dict(stats),'page':page,'size':size,
+                        'sales':[{**dict(r),'lines':group.get(r['id'],[])} for r in rows]}
             if path=='/api/recalls':
                 return {'recalls':[dict(x) for x in c.execute('''SELECT r.*,p.name product_name FROM recalls r LEFT JOIN products p ON p.id=r.product_id WHERE r.pharmacy_id=? ORDER BY r.id DESC''',(ph,))]}
             if path=='/api/forecast':
@@ -776,28 +806,34 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:self.reply(500,{'error':'Lỗi máy chủ.'})
 
 
+def stock_summary(c,ph):
+    return c.execute('''SELECT p.id,p.name,p.reorder_point,COALESCE(SUM(b.qty),0) physical,
+        SUM(CASE WHEN b.status='active' AND b.expires>=? THEN b.qty ELSE 0 END) stock
+        FROM products p LEFT JOIN batches b ON b.product_id=p.id AND b.pharmacy_id=p.pharmacy_id
+        WHERE p.pharmacy_id=? GROUP BY p.id ORDER BY p.name,p.id''',(date.today().isoformat(),ph)).fetchall()
+
+
 def make_alerts(c,ph):
     today=date.today();limit=(today+timedelta(days=60)).isoformat()
     result=[]
-    rows=c.execute('''SELECT p.id,p.name,p.reorder_point,COALESCE(SUM(b.qty),0) qty
-          FROM products p LEFT JOIN batches b ON b.product_id=p.id
-          WHERE p.pharmacy_id=? GROUP BY p.id HAVING qty<p.reorder_point ORDER BY qty''',(ph,)).fetchall()
-    for x in rows:result.append({'type':'low','severity':'warning','title':'Tồn kho thấp · '+x['name'],'detail':f'{x["qty"]} đơn vị / ngưỡng {x["reorder_point"]}'})
+    for x in stock_summary(c,ph):
+        if x['stock'] < x['reorder_point']:
+            result.append({'type':'low','severity':'warning','title':'Tồn kho thấp · '+x['name'],
+                           'detail':f'{x["stock"]} đơn vị có thể bán / ngưỡng {x["reorder_point"]}'})
     b=c.execute('''SELECT b.*,p.name FROM batches b JOIN products p ON p.id=b.product_id
-             WHERE b.pharmacy_id=? AND b.qty>0 AND b.expires<=? ORDER BY b.expires LIMIT 30''',(ph,limit)).fetchall()
+             WHERE b.pharmacy_id=? AND b.qty>0 AND b.expires<=? ORDER BY b.expires,b.id''',(ph,limit)).fetchall()
     for x in b:
         expired=x['expires']<today.isoformat()
         result.append({'type':'expiry','severity':'danger' if expired else 'warning',
                        'title':('Đã hết hạn' if expired else 'Sắp hết hạn')+' · '+x['name'],
                        'detail':f'Lô {x["lot"]} · HSD {x["expires"]} · {x["qty"]} đơn vị'})
-    held=c.execute('SELECT b.lot,p.name,b.qty FROM batches b JOIN products p ON b.product_id=p.id WHERE b.pharmacy_id=? AND b.status="quarantine" AND b.qty>0 LIMIT 20',(ph,)).fetchall()
+    held=c.execute('SELECT b.lot,p.name,b.qty FROM batches b JOIN products p ON b.product_id=p.id WHERE b.pharmacy_id=? AND b.status="quarantine" AND b.qty>0 ORDER BY b.id',(ph,)).fetchall()
     for x in held:result.append({'type':'hold','severity':'danger','title':'Lô đang cách ly · '+x['name'],'detail':f'Lô {x["lot"]} · {x["qty"]} đơn vị không được bán'})
     return result
 
 
 def forecast(c,ph,lead,horizon):
-    products=c.execute('''SELECT p.id,p.name,p.reorder_point,COALESCE(SUM(b.qty),0) stock
-        FROM products p LEFT JOIN batches b ON p.id=b.product_id WHERE p.pharmacy_id=? GROUP BY p.id ORDER BY p.name''',(ph,)).fetchall()
+    products=stock_summary(c,ph)
     rows=[]
     for p in products:
         sales=c.execute('''SELECT substr(s.created_at,1,10) day,SUM(sl.qty) qty FROM sale_lines sl JOIN sales s ON sl.sale_id=s.id
