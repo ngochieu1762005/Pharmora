@@ -1,4 +1,5 @@
 """Set the per-account OpenRouter option for the Ubuntu pharmora service."""
+import argparse
 import getpass
 import os
 from pathlib import Path
@@ -17,20 +18,43 @@ def write_file(path,text):
     os.replace(f.name,path)
 
 
+def prompt(label, *, secret=False):
+    read = getpass.getpass if secret else input
+    for _ in range(3):
+        try:
+            value = read(label).strip()
+            value.encode('utf-8', errors='strict')
+            return value
+        except UnicodeError:
+            print('Du lieu nhap khong hop le. Tat bo go tieng Viet va nhap lai.', file=sys.stderr)
+        except getpass.GetPassWarning:
+            sys.exit('Khong the an khoa. Hay dung SSH tuong tac.')
+        except (EOFError, KeyboardInterrupt):
+            sys.exit('Da huy. Chua thay doi cau hinh.')
+    sys.exit('Khong doc duoc du lieu. Hay mo lai SSH va thu lai.')
+
+
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--email',help='Email of the existing Pharmora account')
+    args=parser.parse_args()
     if os.geteuid()!=0 or not sys.stdin.isatty():
         sys.exit('Chạy bằng root trong cửa sổ SSH tương tác.')
     db=Path('/var/lib/pharmora/pharmavision.sqlite3')
     if not db.is_file():sys.exit('Không tìm thấy database Pharmora tại '+str(db))
-    email=input('Email tài khoản đã đăng ký trong Pharmora: ').strip()
+    email=args.email.strip() if args.email is not None else prompt('Email Pharmora: ')
+    try:
+        email.encode('utf-8', errors='strict')
+    except UnicodeError:
+        sys.exit('Email khong hop le. Tat bo go tieng Viet va thu lai.')
     with sqlite3.connect(db.as_uri()+'?mode=ro',uri=True) as conn:
         row=conn.execute('SELECT u.id,u.full_name,p.name FROM users u JOIN pharmacies p ON p.id=u.pharmacy_id WHERE u.email=? COLLATE NOCASE AND u.enabled=1',(email,)).fetchone()
     if not row:sys.exit('Không tìm thấy tài khoản đang hoạt động. Kiểm tra email.')
     print(f'Tài khoản #{row[0]}: {row[1]} · {row[2]}')
-    if input('Chỉ bật AI cho tài khoản này, thay cấu hình OpenRouter trước đó? [y/N] ').lower()!='y':
+    if prompt('Chi bat AI cho tai khoan nay, thay cau hinh OpenRouter truoc do? [y/N] ').lower()!='y':
         sys.exit('Đã hủy, chưa thay đổi cấu hình.')
     warnings.simplefilter('error',getpass.GetPassWarning)
-    key=getpass.getpass('Dán khóa OpenRouter MỚI (không hiện ký tự) rồi Enter: ').strip()
+    key=prompt('Dan khoa OpenRouter MOI (an ky tu), roi Enter: ', secret=True)
     if not re.fullmatch(r'sk-or-[A-Za-z0-9_-]{20,}',key):sys.exit('Sai định dạng khóa OpenRouter.')
     env=Path('/etc/pharmora/openrouter.env')
     unit=Path('/etc/systemd/system/pharmora.service.d/50-openrouter.conf')

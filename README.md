@@ -10,6 +10,8 @@ cd /opt/Pharmora
 python3 tools/setup-openrouter.py
 ```
 
+Nếu terminal báo lỗi UTF-8, tắt bộ gõ tiếng Việt và chạy `python3 tools/setup-openrouter.py --email ten@example.com` với email của bạn. Chỉ nhập khóa ở dấu nhắc ẩn.
+
 Nhập email tài khoản **trên website**, kiểm tra đúng tên nhà thuốc và ID, xác nhận bằng `y`, rồi nhập khóa OpenRouter mới ở dấu nhắc ẩn. Chỉ dùng khóa riêng có hạn mức tại https://openrouter.ai/settings/keys. Thu hồi ngay khóa đã lộ. Không đặt khóa trong Git, JavaScript hoặc tin nhắn.
 
 Công cụ thay thế cấu hình OpenRouter, giới hạn ở tài khoản được chọn và khởi động lại dịch vụ. Tệp môi trường `/etc/pharmora/openrouter.env` do root quản lý, quyền 600. Biến dùng riêng là `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` (mặc định `openai/gpt-4.1-mini`) và `PHARMORA_AI_USER_IDS` (các ID cách nhau bằng dấu phẩy). Khi đổi database hoặc phục hồi bản sao, kiểm tra lại các ID trước khi bật AI. Để tắt, đặt `PHARMORA_AI_USER_IDS=` trống và khởi động lại dịch vụ.
