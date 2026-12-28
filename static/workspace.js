@@ -94,12 +94,81 @@ for(const field of form.elements){
   if(field.name && product[field.name]!=null)field.value=field.name==='requires_rx'?String(Boolean(product.requires_rx)):product[field.name];
 }
 form.onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.target));const [name,...strength]=$('#productLabel').value.split('\n');data.name=name.trim();data.strength=strength.join('\n').trim();if(product.id)data.id=product.id;data.requires_rx=data.requires_rx==='true';data.price=Number(data.price);data.reorder_point=Number(data.reorder_point);await runSave(product.id?'/api/products/edit':'/api/products',data,()=>inventory())}})}
-function importModal(init={}){if(!S.products.length)return notify('Vui lòng thêm sản phẩm trước khi nhập kho.',true);showModal('Nhập lô thuốc',`<p>Ghi nhận nguồn cung và hạn dùng. Cùng số lô phải có cùng ngày hết hạn.</p><form id="stockForm"><label>Sản phẩm</label><select class="ws-select" name="product_id" id="stockProduct">${productOptions(init.product_id)}</select><div class="ws-form-columns"><div><label>Số lô *</label><input class="ws-input" name="lot" value="${esc(init.lot||'')}" required maxlength="70" placeholder="LOT-2027-01"></div><div><label>Hạn sử dụng *</label><input class="ws-input" name="expires" type="date" value="${esc(init.expires||'')}" required></div><div><label>Số lượng nhập *</label><input class="ws-input" name="qty" type="number" value="${init.qty||10}" min="1" required></div><div><label>Giá nhập / đơn vị (VND)</label><input class="ws-input" name="cost" type="number" value="0" min="0"></div></div><label>Nhà cung cấp</label><input class="ws-input" name="supplier" value="${esc(init.supplier||'')}" placeholder="Tên nhà phân phối"><div class="ws-banner warn">Không tự động nhập từ OCR. Bạn phải xác nhận thông tin trên nhãn và hóa đơn trước khi lưu.</div><div class="modal-actions"><button type="button" class="ws-btn soft" id="cancelForm">Hủy</button><button class="ws-btn">Xác nhận nhập lô</button></div></form>`,()=>{$('#cancelForm').onclick=closeModal;$('#stockForm').onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.target));for(const key of ['product_id','qty','cost'])data[key]=Number(data[key]);await runSave('/api/stock/import',data,()=>inventory())}})}
+function importModal(init={}){if(!S.products.length)return notify('Vui lòng thêm sản phẩm trước khi nhập kho.',true);showModal('Nhập lô thuốc',`<p>Ghi nhận nguồn cung và hạn dùng. Cùng số lô phải có cùng ngày hết hạn.</p><form id="stockForm"><label>Sản phẩm</label><select class="ws-select" name="product_id" id="stockProduct" required>${init.ocr?'<option value="">Chọn đúng sản phẩm</option>':''}${productOptions(init.product_id)}</select><div class="ws-form-columns"><div><label>Số lô *</label><input class="ws-input" name="lot" value="${esc(init.lot||'')}" required maxlength="70" placeholder="LOT-2027-01"></div><div><label>Hạn sử dụng *</label><input class="ws-input" name="expires" type="date" value="${esc(init.expires||'')}" required></div><div><label>Số lượng nhập *</label><input class="ws-input" name="qty" type="number" value="${init.ocr?'':init.qty||10}" min="1" required></div><div><label>Giá nhập / đơn vị (VND)</label><input class="ws-input" name="cost" type="number" value="0" min="0"></div></div><label>Nhà cung cấp</label><input class="ws-input" name="supplier" value="${esc(init.supplier||'')}" placeholder="Tên nhà phân phối"><div class="ws-banner warn">Không tự động nhập từ OCR. Bạn phải xác nhận thông tin trên nhãn và hóa đơn trước khi lưu.</div><div class="modal-actions"><button type="button" class="ws-btn soft" id="cancelForm">Hủy</button><button class="ws-btn">Xác nhận nhập lô</button></div></form>`,()=>{$('#cancelForm').onclick=closeModal;$('#stockForm').onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.target));for(const key of ['product_id','qty','cost'])data[key]=Number(data[key]);await runSave('/api/stock/import',data,()=>inventory())}})}
 function productDetail(id){const p=S.products.find(x=>x.id===id);if(!p)return;showModal('Chi tiết sản phẩm',`<div><b style="font-size:16px">${esc(p.name)} ${esc(p.strength)}</b><p>${esc(p.active)} · ${esc(p.form)} · ${p.requires_rx?'Rx: Kê đơn':'Không kê đơn'} · ${money(p.price)}</p><div class="ws-banner">Tổng tồn: <b>${p.stock} ${esc(p.unit)}</b>. Có thể bán: <b>${p.sellable} ${esc(p.unit)}</b>. Mã vạch: ${esc(p.barcode||'Chưa lưu')}</div></div><p>Mã sản phẩm: ${esc(p.sku||"Chưa nhập")}</p><p style="white-space:pre-line"><b>Liều dùng khuyến nghị</b><br>${esc(p.dosage||"Chưa nhập")}</p><p style="white-space:pre-line"><b>Tác dụng phụ</b><br>${esc(p.side_effects||"Chưa nhập")}</p>${isAdmin()?'<button class="ws-btn soft" id="editProduct">Chỉnh sửa thông tin thuốc</button>':''}<h3 class="ws-section-title">Các lô thuốc</h3><div class="ws-batch-list">${p.batches.map(b=>`<div class="ws-batch"><div><b>${esc(b.lot)} ${badge(b.status)}</b><small>HSD ${dateText(b.expires)} · ${esc(b.supplier||'Chưa có NCC')} · ${b.qty} ${esc(p.unit)}</small></div>${isAdmin()?`<div class="ws-action-row"><button class="ws-small-button" data-adjust="${b.id}">± Kiểm kê</button><button class="ws-small-button ${b.status==='active'?'red':''}" data-hold="${b.id}" data-held="${b.status==='quarantine'}">${b.status==='active'?'Cách ly':'Bỏ cách ly'}</button></div>`:''}</div>`).join('')||zeroState('Chưa nhập lô','Thêm lô từ chức năng nhập kho.')}</div><div class="modal-actions"><button class="ws-btn soft" id="detailClose">Đóng</button><button class="ws-btn" id="detailImport">＋ Nhập thêm lô</button></div>`,()=>{if($('#editProduct'))$('#editProduct').onclick=()=>newProductModal(p);$('#detailClose').onclick=closeModal;$('#detailImport').onclick=()=>importModal({product_id:p.id});$$('[data-adjust]').forEach(b=>b.onclick=()=>adjustModal(Number(b.dataset.adjust)));$$('[data-hold]').forEach(b=>b.onclick=()=>holdModal(Number(b.dataset.hold),b.dataset.held!=='true'))})}
 function adjustModal(batchId){showModal('Kiểm kê và điều chỉnh',`<p>Điều chỉnh lượng tồn có nhật ký và yêu cầu quyền quản trị viên.</p><form id="adjustForm"><label>Chênh lệch (dương: cộng, âm: trừ)</label><input class="ws-input" type="number" name="delta" value="-1" required><label>Lý do điều chỉnh *</label><textarea class="ws-textarea" name="reason" required minlength="5" placeholder="Kiểm kê thực tế, hư hỏng, thiếu hụt...">Kiểm kê và đối soát thực tế</textarea><div class="modal-actions"><button class="ws-btn soft" type="button" id="cancelForm">Hủy</button><button class="ws-btn">Lưu kiểm kê</button></div></form>`,()=>{$('#cancelForm').onclick=closeModal;$('#adjustForm').onsubmit=ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));runSave('/api/stock/adjust',{batch_id:batchId,delta:Number(d.delta),reason:d.reason},()=>inventory())}})}
 function holdModal(batchId,hold){showModal(hold?'Cách ly lô thuốc':'Bỏ cách ly',`<p>Hệ thống ${hold?'sẽ chặn xuất bán lô này':'cho phép bán lại nếu không có cảnh báo thu hồi'}.</p><form id="holdForm"><label>Lý do thao tác</label><textarea class="ws-textarea" name="reason" required minlength="4" placeholder="Lý do cách ly/giải tỏa"></textarea><div class="modal-actions"><button class="ws-btn soft" type="button" id="cancelForm">Hủy</button><button class="ws-btn ${hold?'danger':''}">${hold?'Xác nhận cách ly':'Xác nhận giải tỏa'}</button></div></form>`,()=>{$('#cancelForm').onclick=closeModal;$('#holdForm').onsubmit=ev=>{ev.preventDefault();runSave('/api/stock/hold',{batch_id:batchId,hold,reason:new FormData(ev.target).get('reason')},()=>inventory())}})}
 async function runSave(url,data,after){const btn=$('.ws-modal button[type=submit]')||$('.ws-modal form button:last-child');if(btn)btn.disabled=true;try{await api(url,'POST',data);closeModal();notify('Đã lưu thành công.');await after()}catch(err){notify(err.message,true)}finally{if(btn&&document.contains(btn))btn.disabled=false}}
-function ocrModal(){showModal('Nhập thông tin từ ảnh (OCR)',`<p>Ảnh hóa đơn hoặc nhãn lô được xử lý bằng Tesseract cục bộ (nếu máy chủ đã cài đặt).</p><label>Chọn ảnh JPEG / PNG / WEBP (≤3 MB)</label><input id="ocrFile" type="file" accept="image/png,image/jpeg,image/webp"><div class="modal-actions" style="justify-content:space-between"><button class="ws-btn soft" id="ocrRun">◎ Nhận diện văn bản</button><button class="ws-btn soft" id="ocrToProduct" disabled>Tạo thuốc từ nhãn</button><button class="ws-btn" id="ocrToStock">Chuyển sang phiếu nhập →</button></div><div id="ocrResult" class="ws-ocr-box">Văn bản OCR sẽ hiển thị tại đây để bạn đối chiếu với chứng từ gốc.</div><div class="ws-banner warn">OCR không tự động xác định thuốc hoặc cập nhật kho. Dược sĩ chịu trách nhiệm xác nhận.</div>`,()=>{let extracted=null;$('#ocrRun').onclick=async()=>{const file=$('#ocrFile').files[0];if(!file)return notify('Vui lòng chọn ảnh.',true);if(file.size>3*1024*1024)return notify('Ảnh phải dưới 3 MB.',true);const reader=new FileReader();reader.onload=async()=>{try{$('#ocrResult').textContent='Đang xử lý ảnh...';const result=await api('/api/ocr','POST',{image_data:reader.result});extracted=result;$('#ocrToProduct').disabled=!result.text?.trim();$('#ocrResult').textContent=result.text||'Không đọc được chữ trong ảnh.';notify('OCR hoàn tất. Vui lòng đối chiếu và sửa dữ liệu nếu cần.')}catch(e){$('#ocrResult').textContent=e.message;notify(e.message,true)}};reader.readAsDataURL(file)};$('#ocrToProduct').onclick=()=>newProductModal({name:extracted.text.trim().split(/\r?\n/)[0].slice(0,120),barcode:extracted.text.match(/\b\d{8}(?:\d{4,6})?\b/)?.[0]||''});$('#ocrToStock').onclick=()=>{const init=extracted?{lot:extracted.lot_candidates[0]||''}:{};importModal(init)}})}
+async function prepareLabel(file){
+  if(!file || !['image/jpeg','image/png','image/webp'].includes(file.type))throw Error('Chọn ảnh JPEG, PNG hoặc WebP.');
+  if(file.size>24*1024*1024)throw Error('Ảnh vượt 24 MB. Hãy cắt sát nhãn trước khi chọn.');
+  const image=new Image(),url=URL.createObjectURL(file);
+  try{
+    image.src=url;
+    await image.decode().catch(()=>{throw Error('Ảnh bị lỗi hoặc trình duyệt không hỗ trợ định dạng này.')});
+    const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+    let scale=Math.min(1,2400/Math.max(image.naturalWidth,image.naturalHeight));
+    for(let pass=0;pass<4;pass++){
+      canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
+      canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+      ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      const data=canvas.toDataURL('image/jpeg',pass===0?.94:.85);
+      if(data.startsWith('data:image/jpeg;') && data.length<4*1024*1024)return data;
+      scale*=.75;
+    }
+    throw Error('Không thể thu nhỏ ảnh. Hãy cắt sát phần nhãn.');
+  }finally{URL.revokeObjectURL(url)}
+}
+function ocrModal(){
+  showModal('Đọc nhãn thuốc từ ảnh',`
+    <p id="ocrStatus" role="status">Đang kiểm tra máy chủ OCR…</p>
+    <label for="ocrFile">JPEG, PNG, WebP · tối đa 24 MB, tự thu nhỏ trước khi gửi</label>
+    <input class="ws-input" id="ocrFile" type="file" accept="image/png,image/jpeg,image/webp">
+    <img id="ocrPreview" hidden alt="Nhãn gốc để đối chiếu" style="width:100%;max-height:220px;object-fit:contain">
+    <div class="modal-actions"><button class="ws-btn" id="ocrRun" disabled>Nhận diện văn bản</button></div>
+    <div id="ocrResult" class="ws-ocr-box" role="status">Chọn ảnh rõ chữ, mỗi lần một nhãn.</div>
+    <div class="ws-banner warn">Đối chiếu với nhãn gốc. Nếu có nhiều kết quả hoặc thiếu ngày, hãy nhập thủ công.</div>
+    <div class="modal-actions"><button class="ws-btn soft" id="ocrToProduct" disabled>Tạo thuốc từ nhãn</button>
+    <button class="ws-btn" id="ocrToStock" disabled>Chuyển sang phiếu nhập →</button></div>`,async()=>{
+    const file=$('#ocrFile'),run=$('#ocrRun'),product=$('#ocrToProduct'),stock=$('#ocrToStock'),
+          result=$('#ocrResult'),preview=$('#ocrPreview'),status=$('#ocrStatus');
+    let extracted=null,ready=false,version=0;
+    file.onchange=()=>{
+      ++version;extracted=null;preview.hidden=true;preview.removeAttribute('src');
+      product.disabled=stock.disabled=true;
+      run.disabled=!ready||!file.files.length;
+      result.textContent='Chọn Nhận diện văn bản để đọc ảnh mới.';
+    };
+    run.onclick=async()=>{
+      const request=++version;
+      extracted=null;run.disabled=product.disabled=stock.disabled=true;
+      result.textContent='Đang chuẩn bị ảnh…';
+      try{
+        const image_data=await prepareLabel(file.files[0]);
+        if(request!==version||!run.isConnected)return;
+        preview.src=image_data;preview.hidden=false;result.textContent='Đang đọc nhãn…';
+        const data=await api('/api/ocr','POST',{image_data});
+        if(request!==version||!run.isConnected)return;
+        if(!data.text?.trim())throw Error('Không đọc được chữ. Vui lòng chụp lại.');
+        extracted=data;product.disabled=false;stock.disabled=!S.products.length;
+        result.textContent=['Số lô: '+(data.lot_candidates.join(', ')||'Cần nhập tay'),
+          'Hạn dùng: '+(data.date_candidates.join(', ')||'Cần nhập tay'),
+          !S.products.length?'Hãy tạo sản phẩm trước khi nhập lô.':'',data.text].join('\n');
+      }catch(e){if(request===version)result.textContent=e.message}
+      finally{if(request===version)run.disabled=false}
+    };
+    product.onclick=()=>newProductModal({name:extracted.text.trim().split(/\r?\n/)[0].slice(0,120),barcode:extracted.text.match(/\b\d{8}(?:\d{4,6})?\b/)?.[0]||''});
+    stock.onclick=()=>{
+      const {lot_candidates:lots,date_candidates:dates}=extracted;
+      importModal({ocr:true,lot:lots.length===1?lots[0]:'',expires:dates.length===1?dates[0]:''});
+    };
+    try{
+      const info=await api('/api/ocr/status');
+      status.textContent=info.message;ready=info.ready;run.disabled=!ready||!file.files.length;
+    }catch(e){status.textContent=e.message}
+  });
+}
 function scannerModal(){
  showModal('Tra cứu mã vạch',`<p>Dùng máy quét USB, nhập trực tiếp hoặc bật camera nếu trình duyệt hỗ trợ BarcodeDetector.</p><input class="ws-input" id="barcodeInput" placeholder="Nhập mã EAN / SKU" autocomplete="off"><div class="modal-actions" style="justify-content:space-between"><button class="ws-btn soft" id="scanCamera" type="button">▣ Mở camera</button><button class="ws-btn" id="barcodeFind" type="button">Tra cứu mã</button></div><video id="barcodeVideo" autoplay playsinline muted style="width:100%;max-height:240px;border-radius:9px;display:none;background:#123b30;margin-top:15px"></video><p id="scannerStatus" role="status">Bạn có thể nhập hoặc quét bằng thiết bị ngoài.</p>`,()=>{
   let stream=null,ended=false,frame=0,detecting=false;

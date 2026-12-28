@@ -296,4 +296,19 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(a.req('/api/sales?size=0')[0],400)
         self.assertEqual(a.req('/api/forecast?days=bad')[0],400)
 
+    def test_ocr_label_fields(self):
+        result=server.label_fields('Số lô SX: aB1234   NSX: 03/05/2025   HSD: 31/12/2028')
+        self.assertEqual(result,{'lot_candidates':['aB1234'],'date_candidates':['2028-12-31']})
+        self.assertEqual(server.label_fields('NSX 2025-01-01 HSD 31/02/2028 EXP 03/2029')['date_candidates'],[])
+        self.assertEqual(server.label_fields('Lot No. F123 EXP 2029-09-01\nBatch 5123 Expiry: 01.02.2030')['date_candidates'],['2029-09-01','2030-02-01'])
+
+    def test_missing_ocr_engine(self):
+        from unittest.mock import patch
+        a=Client(self.base)
+        self.assertEqual(a.req('/api/ocr/status')[0],401)
+        a.register('ocr@example.vn','OCR test')
+        with patch.object(server.shutil,'which',return_value=None):
+            self.assertFalse(a.req('/api/ocr/status')[1]['ready'])
+            self.assertEqual(a.req('/api/ocr',{'image_data':'data:image/png;base64,AA=='},'POST')[0],503)
+
 if __name__=='__main__':unittest.main()

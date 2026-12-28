@@ -23,7 +23,6 @@ import secrets
 import shutil
 import sqlite3
 import subprocess
-import tempfile
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -186,6 +185,40 @@ def reference_matches(conn, pharmacy, question):
 def search_key(value):
     text=unicodedata.normalize('NFD',(value or '').casefold().replace('đ','d'))
     return ''.join(ch for ch in text if not unicodedata.combining(ch))
+
+
+def ocr_status():
+    binary=shutil.which('tesseract')
+    if not binary:
+        return {'ready':False,'message':'Máy chủ chưa cài Tesseract OCR.'}
+    try:
+        info=subprocess.run([binary,'--list-langs'],capture_output=True,text=True,timeout=5)
+    except (OSError,subprocess.TimeoutExpired):
+        return {'ready':False,'message':'Không chạy được Tesseract trên máy chủ.'}
+    available=set(info.stdout.split())
+    langs=[lang for lang in ('vie','eng') if lang in available]
+    if info.returncode or not langs:
+        return {'ready':False,'message':'Máy chủ thiếu dữ liệu ngôn ngữ OCR (vie hoặc eng).'}
+    return {'ready':True,'language':'+'.join(langs),
+            'message':'Tesseract · '+('Tiếng Việt và tiếng Anh' if len(langs)==2 else
+              'Tiếng Việt' if 'vie' in langs else 'Tiếng Anh · Chưa cài tiếng Việt')}
+
+
+def label_fields(text):
+    lots=[]; dates=[]
+    for line in text.splitlines():
+        line="".join(ch for ch in unicodedata.normalize("NFD",line) if not unicodedata.combining(ch))
+        for match in re.finditer(r'\b(?:so\s*lo|lo(?:\s*sx)?|lot|batch)(?:\s+(?:no\.?|number|sx))?(?:\s*[:#.-]\s*|\s+)([a-z0-9][a-z0-9./-]{1,39})',line,re.I):
+            value=match[1].rstrip('./-')
+            if any(c.isdigit() for c in value) and value not in lots:lots.append(value)
+        for match in re.finditer(r'\b(?:hsd|han (?:su )?dung|exp(?:iry|ires)?(?: date)?|use by)\s*[:.-]?\s*(\d{1,4})[./-](\d{1,2})[./-](\d{1,4})\b',line,re.I):
+            a,b,c=match.groups()
+            if len(a)==4:a,c=c,a
+            if len(c)!=4:continue
+            try:value=date(int(c),int(b),int(a)).isoformat()
+            except ValueError:continue
+            if value not in dates:dates.append(value)
+    return {'lot_candidates':lots[:5],'date_candidates':dates[:6]}
 
 
 def now():
@@ -458,9 +491,10 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/audit':
                 self.require(admin=True)
                 return {'audit':[dict(x) for x in c.execute('SELECT a.*,u.full_name actor FROM audit a LEFT JOIN users u ON a.actor_id=u.id WHERE a.pharmacy_id=? ORDER BY a.id DESC LIMIT 100',(ph,))]}
+            if path=='/api/ocr/status':return ocr_status()
             if path=='/api/ai/status':
                 return {'inventory_forecast':'Thống kê từ lịch sử bán; chưa dùng mô hình ML đã huấn luyện',
-                        'ocr':'Tesseract cục bộ nếu máy chủ có cài đặt',
+                        'ocr':ocr_status()['message'],
                         'barcode':'Browser BarcodeDetector (nếu được hỗ trợ) hoặc máy quét USB',
                         'drug_interactions':'Chưa kết nối kho tương tác lâm sàng đã thẩm định',
                         'drug_regulatory_api':'Chưa kết nối Hệ thống cơ sở dữ liệu về dược',
@@ -766,24 +800,24 @@ class Handler(BaseHTTPRequestHandler):
             src=data.get('image_data','')
             if not isinstance(src,str) or not re.match(r'^data:image/(png|jpeg|webp);base64,',src,re.I):
                 raise ApiError(400,'Chỉ nhận ảnh PNG, JPEG hoặc WEBP.')
-            if not shutil.which('tesseract'):raise ApiError(501,'Máy chủ chưa cài Tesseract OCR. Có thể nhập lô thủ công hoặc cài Tesseract và dữ liệu ngôn ngữ Việt.')
+            status=ocr_status()
+            if not status['ready']:raise ApiError(503,status['message'])
             try: raw=base64.b64decode(src.split(',',1)[1],validate=True)
             except Exception:raise ApiError(400,'Ảnh không hợp lệ.')
             if len(raw)>3*1024*1024:raise ApiError(400,'Ảnh vượt quá 3 MB.')
             # Validate image signatures (do not trust MIME alone).
             if not (raw.startswith(b'\x89PNG\r\n\x1a\n') or raw.startswith(b'\xff\xd8\xff') or (raw.startswith(b'RIFF') and raw[8:12]==b'WEBP')):
                 raise ApiError(400,'Tệp không đúng định dạng ảnh.')
-            with tempfile.NamedTemporaryFile(suffix='.img') as temp:
-                temp.write(raw);temp.flush()
-                langs=subprocess.run(['tesseract','--list-langs'],capture_output=True,text=True,timeout=6).stdout
-                lang='vie+eng' if 'vie' in langs and 'eng' in langs else ('vie' if 'vie' in langs else 'eng')
-                try:proc=subprocess.run(['tesseract',temp.name,'stdout','-l',lang],capture_output=True,text=True,timeout=18)
-                except subprocess.TimeoutExpired:raise ApiError(408,'OCR mất quá nhiều thời gian; vui lòng thử ảnh rõ hơn.')
-            if proc.returncode!=0:raise ApiError(422,'OCR không nhận diện được ảnh này.')
-            txt=proc.stdout[:6000]
-            lots=re.findall(r'(?:lô|lot|batch)\s*[:#\-]?\s*([A-Z0-9\-]{4,25})',txt,re.I)
-            dates=re.findall(r'\b(?:0?[1-9]|[12]\d|3[01])[/\-](?:0?[1-9]|1[012])[/\-]20\d{2}\b|\b20\d{2}-\d{2}-\d{2}\b',txt)
-            return {'text':txt,'lot_candidates':lots[:5],'date_candidates':dates[:6],
+            try:
+                for layout in ('6','11'):
+                    proc=subprocess.run(['tesseract','stdin','stdout','-l',status['language'],'--psm',layout],
+                                        input=raw,capture_output=True,timeout=18)
+                    txt=proc.stdout.decode('utf-8','replace').strip()[:6000]
+                    if proc.returncode==0 and txt:break
+                else:raise ApiError(422,'Không đọc được chữ. Cắt sát nhãn, chụp thẳng và tránh phản sáng.')
+            except subprocess.TimeoutExpired:raise ApiError(408,'OCR quá thời gian. Hãy cắt sát phần nhãn.')
+            except OSError:raise ApiError(503,'Không khởi chạy được Tesseract.')
+            return {'text':txt,**label_fields(txt),
                     'notice':'OCR chỉ là bản nháp. Dược sĩ phải soát lại tên thuốc, số lượng, số lô, hạn dùng trước khi nhập kho.'},None
         raise ApiError(404,'API không tồn tại.')
 

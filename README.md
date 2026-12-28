@@ -93,12 +93,25 @@ py server.py --reset-email admin@example.com
 - **SaaS production:** chưa có HTTPS proxy, chống bot toàn diện, mã hóa dữ liệu sức khỏe ở tầng ứng dụng, kiểm thử xâm nhập, chu trình xóa/lưu trữ theo luật, backup vận hành, SSO/OAuth, quản lý tác vụ nền, billing.
 - **OCR chuẩn hóa danh mục:** văn bản được trích xuất, nhưng tên thuốc, hàm lượng, lô và hạn dùng vẫn phải được người dùng xác nhận và nhập chính xác.
 
+## OCR trên Ubuntu
+
+```bash
+sudo apt update
+sudo apt install -y tesseract-ocr tesseract-ocr-vie tesseract-ocr-eng
+sudo -u pharmora tesseract --list-langs
+sudo systemctl restart pharmora
+```
+
+Trong **Quản lý kho → Nhập bằng ảnh OCR**, kiểm tra trạng thái tiếng Việt và tiếng Anh.
+Chọn một nhãn mỗi lần. Trình duyệt thu nhỏ ảnh tối đa 24 MB trước khi gửi tới máy chủ nhà thuốc (giới hạn API 3 MB).
+Chỉ gợi ý ngày đủ ngày, tháng, năm có nhãn hạn dùng. Kiểm tra số lô, hạn dùng, chọn sản phẩm và điền số lượng trước khi lưu.
+
 ## OCR trên Windows (tùy chọn)
 
 1. Cài **Tesseract OCR** cho Windows (bản phân phối đáng tin cậy).
 2. Cài đặt traineddata `vie` và `eng` (nếu có) để xử lý tiếng Việt/Anh.
 3. Đảm bảo lệnh `tesseract --version` chạy được trong CMD (thêm đường dẫn cài vào `PATH`).
-4. Khởi động lại `py server.py`, mở **Smart Inventory → Nhập bằng ảnh OCR**, chọn ảnh PNG/JPEG/WEBP tối đa 3MB.
+4. Khởi động lại `py server.py`, mở **Quản lý kho → Nhập bằng ảnh OCR**, chọn ảnh PNG/JPEG/WEBP tối đa 24 MB.
 5. Đối chiếu lại số lô/hạn sử dụng với chứng từ gốc. Sau đó nhập kho thủ công.
 
 **Lưu ý:** Trình duyệt camera thường cần `localhost` hoặc HTTPS và `BarcodeDetector` chưa có trên mọi trình duyệt. Máy quét mã vạch USB có thể nhập vào trường barcode bình thường.
