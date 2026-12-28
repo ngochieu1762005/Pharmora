@@ -1,6 +1,44 @@
 # PharmaVision AI
 
 
+## 0.4.0 · Báo cáo, kho và bán hàng
+
+- **Bán hàng** hỗ trợ quét mã bằng Enter, tính tiền thừa, kiểm tra giá trước khi ghi đơn, in hoặc lưu PDF phiếu bán nội bộ. Khoản tiền khách đưa chỉ dùng để tính tại quầy. Xem lại phiếu tại Lịch sử bán hàng.
+- **Báo cáo bán hàng** có bộ lọc 1–366 ngày, so sánh doanh thu với kỳ liền trước cùng độ dài, tổng theo sản phẩm và xuất CSV. Báo cáo dùng tên hiện tại để nhóm theo mã sản phẩm. Phiếu bán lưu tên và đơn vị tại thời điểm bán từ phiên bản này. Phiếu cũ dùng danh mục hiện tại nếu thiếu thông tin.
+- **Nhật ký kho** truy xuất nhập, bán, kiểm kê, tồn đầu theo ngày, lô hoặc lý do. CSV lấy trang đang xem (40 dòng). Báo cáo bán hàng xuất toàn kỳ đã lọc.
+- **Quản lý kho** tìm theo lô, nhà cung cấp, hoạt chất và mã. CSV cần nhập lấy tất cả mặt hàng dưới ngưỡng và tính số lượng còn thiếu đến ngưỡng. Dự báo thống kê là chức năng riêng.
+- **Cài đặt** hỗ trợ khóa và mở lại tài khoản nhân viên. Khi khóa, các phiên hiện tại bị thu hồi. Các đơn bán và giao dịch cũ được giữ nguyên.
+
+### Nâng cấp Ubuntu với systemd và Caddy
+
+Dành cho cấu hình `pharmora.service` chạy bằng tài khoản `pharmora`, thư mục `/opt/Pharmora`, cổng 8080 và `PHARMAVISION_DB=/var/lib/pharmora/pharmavision.sqlite3` đặt trực tiếp trong Environment. Thực hiện ngoài giờ bán hàng. Chạy bằng root trong SSH. Đợi thông báo hoàn tất trước khi mở lại trang.
+
+```bash
+cd /opt/Pharmora &&
+git pull --ff-only origin main &&
+bash tools/upgrade-ubuntu.sh &&
+curl -fsS https://pharmavision.hieuds.com/api/health
+```
+
+Script kiểm tra cấu hình, CSS và các bài kiểm thử trước khi tạm dừng dịch vụ. Nó sao lưu SQLite bằng API backup, kiểm tra toàn vẹn và khóa ngoại rồi mới khởi động lại. Các cột bổ sung được tạo khi khởi động. Nếu sao lưu lỗi, dịch vụ giữ trạng thái dừng để tránh thay đổi database khi chưa có bản sao. Xem `journalctl -u pharmora -n 50 --no-pager`. Kiểm tra lại mã nguồn, dung lượng và quyền truy cập trước khi bật lại. API health trả về `{"ok":true}` khi đọc được các cột mới.
+
+### Sao lưu thủ công và phục hồi
+
+Chạy `python3 tools/backup.py` trên VPS để tạo một bản sao tại `/var/backups/pharmora`. Thay đổi vị trí bằng `--db` và `--out`. Công cụ không tự đặt lịch, tải lên dịch vụ ngoài hay xóa bản cũ. Bản sao gồm toàn bộ tài khoản, phiên và dữ liệu, cần giới hạn truy cập và cất riêng ngoài máy chủ. Theo dõi dung lượng lưu trữ.
+
+Để phục hồi, chọn đúng thời điểm và kiểm tra trên bản sao riêng trước. Dừng dịch vụ, giữ lại database hiện tại cùng hai tệp `-wal`, `-shm` nếu có trong thư mục riêng. Sao chép bản đã kiểm tra vào đường dẫn database, cấp chủ sở hữu `pharmora:pharmora` và quyền 600, xóa các phiên trong bảng `sessions` của bản phục hồi trước khi mở dịch vụ. Khởi động với phiên bản tương thích, kiểm tra tài khoản, tồn kho và giao dịch. Các giao dịch phát sinh sau thời điểm sao lưu cần được đối soát riêng.
+
+### Kiểm thử
+
+```bash
+python3 -m unittest -v test_app.py
+python3 tools/build_assets.py --check
+# Tùy chọn trên máy phát triển có Playwright và Chromium
+python3 tools/smoke_ui.py
+```
+
+Đặt biến `CHROMIUM` nếu cần chỉ định file thực thi. Các bài kiểm thử dùng dữ liệu tạm. Đây vẫn là ứng dụng thử nghiệm. Không dùng hồ sơ bệnh nhân thật. Phiếu in không thay thế hóa đơn điện tử. Hệ thống chưa liên thông đơn thuốc hay xác minh tương tác thuốc.
+
 ## Phiên bản 0.3.0 — Giao diện thống nhất, thao tác ổn định
 
 - **Bộ giao diện được build thành một file** `static/app.css`, từ các nguồn CSS có chú thích thứ tự. Không còn tải bốn stylesheet độc lập trên mỗi trang.

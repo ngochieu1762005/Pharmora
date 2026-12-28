@@ -73,10 +73,10 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(a.req('/api/products')[1]['products']),0)
         code,r=a.req('/api/products',{'name':'Test Medicine','active':'Sample','strength':'10mg','price':10000,'reorder_point':10},'POST');self.assertEqual(code,201);pid=r['id']
         self.assertEqual(len(b.req('/api/products')[1]['products']),0)
-        self.assertEqual(b.req('/api/stock/import',{'product_id':pid,'qty':100,'lot':'A1','expires':'2028-06-30'},'POST')[0],404)
+        self.assertEqual(b.req('/api/stock/import',{'product_id':pid,'qty':100,'lot':'A1','expires':'2088-06-30'},'POST')[0],404)
         # insert two batches, earliest expiry must be consumed first
-        self.assertEqual(a.req('/api/stock/import',{'product_id':pid,'qty':10,'lot':'A-NEW','expires':'2028-06-30','cost':900},'POST')[0],200)
-        self.assertEqual(a.req('/api/stock/import',{'product_id':pid,'qty':5,'lot':'A-OLD','expires':'2027-06-30'},'POST')[0],200)
+        self.assertEqual(a.req('/api/stock/import',{'product_id':pid,'qty':10,'lot':'A-NEW','expires':'2088-06-30','cost':900},'POST')[0],200)
+        self.assertEqual(a.req('/api/stock/import',{'product_id':pid,'qty':5,'lot':'A-OLD','expires':'2087-06-30'},'POST')[0],200)
         self.assertEqual(a.req('/api/sales',{'pharmacist_verified':True,'items':[{'product_id':pid,'qty':100}]},'POST')[0],409)
         self.assertEqual(a.req('/api/products')[1]['products'][0]['stock'],15)
         code,sale=a.req('/api/sales',{'pharmacist_verified':True,'items':[{'product_id':pid,'qty':7}]},'POST')
@@ -113,7 +113,7 @@ class ApiTests(unittest.TestCase):
         _,p=a.req('/api/products',{'name':'Thuốc Rx Demo','requires_rx':True,'price':20000},'POST');pid=p['id']
         a.req('/api/stock/import',{'product_id':pid,'lot':'EXPIRED','expires':'2022-04-01','qty':20},'POST')
         self.assertEqual(a.req('/api/sales',{'items':[{'product_id':pid,'qty':1}],'pharmacist_verified':True,'rx_verified':True,'prescription_code':'P-1'},'POST')[0],409)
-        a.req('/api/stock/import',{'product_id':pid,'lot':'VALID','expires':'2028-04-01','qty':20},'POST')
+        a.req('/api/stock/import',{'product_id':pid,'lot':'VALID','expires':'2088-04-01','qty':20},'POST')
         self.assertEqual(a.req('/api/sales',{'items':[{'product_id':pid,'qty':1}],'pharmacist_verified':True},'POST')[0],400)
         self.assertEqual(a.req('/api/sales',{'items':[{'product_id':pid,'qty':1}],'pharmacist_verified':True,'rx_verified':True},'POST')[0],400)
         self.assertEqual(a.req('/api/sales',{'items':[{'product_id':pid,'qty':1}],'pharmacist_verified':True,'rx_verified':True,'prescription_code':'P-1'},'POST')[0],201)
@@ -142,7 +142,8 @@ class ApiTests(unittest.TestCase):
 
     def test_05_static(self):
         c=Client(self.base)
-        for path in ('/','/login','/register','/app','/workspace.js','/styles.css','/mobile.css','/mobile.js','/app.css'):
+        self.assertEqual(c.req('/api/health'),(200,{'ok':True}))
+        for path in ('/','/login','/register','/app','/operations.js','/workspace.js','/styles.css','/mobile.css','/mobile.js','/app.css'):
             status,blob=c.req(path)
             self.assertEqual(status,200)
             self.assertGreater(len(blob),50)
@@ -310,5 +311,76 @@ class ApiTests(unittest.TestCase):
         with patch.object(server.shutil,'which',return_value=None):
             self.assertFalse(a.req('/api/ocr/status')[1]['ready'])
             self.assertEqual(a.req('/api/ocr',{'image_data':'data:image/png;base64,AA=='},'POST')[0],503)
+
+    def test_reports_receipts_and_stock_log(self):
+        a=Client(self.base);a.register('analytics@test.vn','Báo cáo')
+        b=Client(self.base);b.register('separate@test.vn','Nhà thuốc khác')
+        product=dict(name='Mẫu bán',price=30000,unit='chai',active='Vitamin')
+        pid=a.req('/api/products',product,'POST')[1]['id']
+        for lot in ('ABC','DEF'):
+            self.assertEqual(a.req('/api/stock/import',dict(product_id=pid,lot=lot,qty=3,expires='2090-12-31'),'POST')[0],200)
+        item=dict(product_id=pid,qty=5,expected_price=12000)
+        payload=dict(items=[item],pharmacist_verified=True)
+        self.assertEqual(a.req('/api/sales',payload,'POST')[0],409)
+        self.assertEqual(a.req('/api/products')[1]['products'][0]['sellable'],6)
+        item['expected_price']=30000
+        sid=a.req('/api/sales',payload,'POST')[1]['id']
+        product.update(id=pid,name='Đổi tên',price=60000,unit='hộp')
+        self.assertEqual(a.req('/api/products/edit',product,'POST')[0],200)
+        bill='/api/receipt?id='+str(sid)
+        receipt=a.req(bill)[1]
+        self.assertEqual(len(receipt['lines']),2)
+        self.assertEqual(receipt['lines'][0]['product_name'],'Mẫu bán')
+        self.assertEqual(receipt['lines'][1]['unit'],'chai')
+        self.assertEqual(receipt['total'],150000)
+        self.assertEqual(a.req('/api/sales?q=mau')[1]['stats']['orders'],1)
+        report=a.req('/api/reports')[1]
+        self.assertEqual((report['revenue'],report['orders']),(150000,1))
+        self.assertEqual(report['products'][0]['orders'],1)
+        self.assertEqual(report['products'][0]['qty'],5)
+        self.assertEqual(a.req('/api/movements?kind=sale&q=abc')[1]['count'],1)
+        self.assertEqual(b.req('/api/movements')[1]['count'],0)
+        self.assertEqual(b.req('/api/reports')[1]['revenue'],0)
+        self.assertEqual(b.req(bill)[0],404)
+        self.assertEqual(Client(self.base).req('/api/reports')[0],401)
+        self.assertEqual(a.req('/api/reports?start=2020-01-01&end=2021-02-01')[0],400)
+        self.assertEqual(a.req('/api/movements?kind=invalid')[0],400)
+        self.assertEqual(a.req('/api/reports?start=bad')[0],400)
+        self.assertEqual(a.req('/api/reports?start=2025-01-02&end=2025-01-01')[0],400)
+
+    def test_staff_status(self):
+        admin=Client(self.base);admin.register('boss@test.vn','Nhà thuốc A')
+        other=Client(self.base);other.register('second@test.vn','Nhà thuốc B')
+        creds=dict(full_name='Nhân viên',email='worker@test.vn',password='securepass-2026')
+        self.assertEqual(admin.req('/api/users',creds,'POST')[0],201)
+        staff=Client(self.base);staff.login(creds['email'])
+        owner,user=admin.req('/api/users')[1]['users']
+        url='/api/users/status'
+        block={'id':user['id'],'enabled':False}
+        self.assertEqual(staff.req(url,block,'POST')[0],403)
+        self.assertEqual(other.req(url,block,'POST')[0],404)
+        self.assertEqual(admin.req(url,dict(id=owner['id'],enabled=False),'POST')[0],404)
+        self.assertEqual(admin.req(url,block,'POST',csrf=False)[0],403)
+        self.assertEqual(admin.req(url,block,'POST')[0],200)
+        self.assertEqual(staff.req('/api/products')[0],401)
+        self.assertEqual(staff.req('/api/login',creds,'POST')[0],401)
+        self.assertEqual(admin.req(url,dict(id=user['id'],enabled=True),'POST')[0],200)
+        self.assertEqual(staff.req('/api/products')[0],401)
+        staff.login(creds['email'])
+
+    def test_backup_and_reopen(self):
+        from tools.backup import snapshot
+        from contextlib import closing
+        import sqlite3
+        client=Client(self.base);client.register('snapshot@test.vn','Kiểm tra sao lưu')
+        with tempfile.TemporaryDirectory() as tmp,server.database() as db:
+            db.execute("UPDATE pharmacies SET name='Bản chụp' WHERE name='Kiểm tra sao lưu'")
+            backup=snapshot(server.DB_FILE,tmp)
+            with closing(sqlite3.connect(backup)) as restored:
+                self.assertEqual(restored.execute("SELECT COUNT(*) FROM pharmacies WHERE name='Bản chụp'").fetchone()[0],1)
+                self.assertEqual(restored.execute('PRAGMA integrity_check').fetchone()[0],'ok')
+            with self.assertRaises(FileNotFoundError):snapshot(Path(tmp)/'missing.db',tmp)
+        server.init_database()
+        self.assertEqual(client.req('/api/me')[1]['user']['pharmacy_name'],'Bản chụp')
 
 if __name__=='__main__':unittest.main()

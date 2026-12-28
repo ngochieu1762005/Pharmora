@@ -19,6 +19,8 @@
     forecast:'<path d="M3 3v18h18"/><path d="m7 16 4-5 3 2 6-8"/><path d="M16 5h4v4"/>',
     alerts:'<path d="M12 3 2 20h20L12 3Z"/><path d="M12 9v4m0 4h.01"/>',
     customers:'<circle cx="9" cy="8" r="3"/><path d="M2 20v-2c0-3 3-5 7-5s7 2 7 5v2"/><path d="M17 11a3 3 0 0 0 0-6m1 8c3 0 4 2 4 5v2"/>',
+    reports:'<path d="M4 20V10M12 20V4M20 20V7"/>',
+    movements:'<path d="M3 7h18l-4-4M21 17H3l4 4"/>',
     history:'<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/>',
     settings:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15.1 21 16l-2 3.4-1.9-.8A8 8 0 0 1 14 20l-.4 2h-3.5l-.4-2A8 8 0 0 1 6.7 18.6l-1.9.8L2.8 16l1.6-.9a8 8 0 0 1 0-3.2L2.8 11l2-3.4 1.9.8A8 8 0 0 1 9.7 7l.4-2h3.5l.4 2a8 8 0 0 1 3.1 1.4l1.9-.8 2 3.4-1.6.9a8 8 0 0 1 0 3.2Z"/>',
     arrow:'<path d="M7 17 17 7M8 7h9v9"/>',
@@ -98,7 +100,7 @@
       if(glyphs[only]&&span.children.length===0)slot(span,glyphs[only]);
     });
   }
-  const navIcons={overview:'overview',inventory:'inventory',sales:'sales',copilot:'copilot',forecast:'forecast',alerts:'alerts',customers:'customers',history:'history',settings:'settings'};
+  const navIcons={overview:'overview',inventory:'inventory',sales:'sales',copilot:'copilot',forecast:'forecast',alerts:'alerts',customers:'customers',reports:'reports',movements:'movements',history:'history',settings:'settings'};
   const featureIcons=['inventory','clock','forecast','customers','scan','shield'];
   const bandIcons=['medical','inventory','copilot','customers'];
   const statsByText=[

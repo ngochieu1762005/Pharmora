@@ -1,0 +1,97 @@
+"""Optional browser checks using Playwright, a local server and a throwaway DB."""
+import os
+from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from test_app import ApiTests, Client
+from playwright.sync_api import sync_playwright
+
+
+def check(browser,width,client):
+    errors=[]
+    p=browser.new_page(viewport=dict(width=width,height=850))
+    p.set_default_timeout(5500)
+    p.on('pageerror',lambda e:errors.append(str(e)))
+    p.on('response',lambda r:errors.append(r.url) if r.status>=400 else None)
+    p.goto(client.base+'/')
+    p.click('[aria-controls="sampleSale"]')
+    p.click('#plusDemo')
+    assert '112' in p.inner_text('#demoSum')
+    p.click('[aria-controls="sampleReport"]')
+    p.goto(client.base+'/register')
+    p.fill('#password','example-pass')
+    p.fill('#password_confirm','example-miss')
+    assert 'Chưa khớp' in p.inner_text('.pv-match')
+    p.context.add_cookies([dict(name=c.name,value=c.value,url=client.base) for c in client.cookies])
+    p.goto(client.base+'/app')
+    p.wait_for_selector('#goSale')
+
+    def nav(key,marker):
+        p.evaluate('key=>changePage(key)',key)
+        p.wait_for_selector(marker)
+        assert p.evaluate('document.documentElement.scrollWidth')<=width,key
+        if os.getenv('SCREEN_DIR'):
+            p.screenshot(path=str(Path(os.environ['SCREEN_DIR'])/f'{width}-{key}.png'))
+
+    if width>1000:
+        p.click('#headerQuickSearch')
+        p.fill('#pvCommandInput','PAR-0427')
+        p.press('#pvCommandInput','Enter')
+        p.wait_for_selector('#inventorySearch')
+        assert p.locator('[data-detail]').count()==1
+    nav('inventory','#inventorySearch')
+    p.select_option('#stockScope','expired')
+    assert p.locator('[data-detail]').count()==1
+    p.select_option('#stockScope','')
+    p.fill('#inventorySearch','PAR-0427')
+    assert p.locator('[data-detail]').count()==1
+    nav('sales','#saleSearch')
+    p.fill('#saleSearch','8936000000101')
+    p.press('#saleSearch','Enter')
+    p.fill('#cashGiven','50000')
+    assert '18' in p.inner_text('#cashChange')
+    p.check('#saleVerified')
+    p.click('#checkoutButton')
+    p.wait_for_selector('#printReceipt')
+    assert 'PAR-0427' in p.inner_text('#printReceipt')
+    p.emulate_media(media='print')
+    assert not p.locator('#sidebar').is_visible()
+    assert p.locator('#printReceipt').is_visible()
+    p.emulate_media(media='screen')
+    p.click('#finishReceipt')
+    nav('history','[data-sale]')
+    p.locator('[data-sale]').first.click()
+    p.click('#finishReceipt')
+    nav('reports','.pv-series progress')
+    with p.expect_download() as result:p.click('#downloadReport')
+    assert 'Paracetamol' in result.value.path().read_text(encoding='utf-8-sig')
+    p.click('[data-days="1"]')
+    p.wait_for_function("document.querySelector('#period').elements.start.value===localDay(0)")
+    nav('movements','#moveNext')
+    p.select_option('[name=kind]','sale')
+    p.fill('[name=q]','PAR-0427')
+    p.click('#period button[type=submit],#period button:not([type])')
+    p.wait_for_function("document.querySelector('.ws-table tbody').innerText.includes('Đơn bán')&&!document.querySelector('.ws-table tbody').innerText.includes('Tồn đầu')")
+    nav('settings','#ocrHealth')
+    p.on('dialog',lambda dlg:dlg.accept())
+    p.click('[data-enable=true], [data-enable=false]')
+    p.wait_for_selector('[data-enable=true]')
+    p.click('[data-enable=true]')
+    p.wait_for_selector('[data-enable=false]')
+    assert not errors,errors
+    p.close()
+    print('PASS',width)
+
+
+if __name__=='__main__':
+    ApiTests.setUpClass()
+    try:
+        a=Client(ApiTests.base)
+        a.register('browser@test.vn','Nhà thuốc An Bình',True)
+        assert a.req('/api/users',dict(email='staff@test.vn',full_name='Nhân viên',password='demo-12345678'),'POST')[0]==201
+        with sync_playwright() as pl:
+            b=pl.chromium.launch(executable_path=os.getenv('CHROMIUM'))
+            for width in (1366,390):check(b,width,a)
+            b.close()
+    finally:
+        ApiTests.tearDownClass()
