@@ -1,11 +1,11 @@
 # Third-party notices — PharmaVision AI typography & icons
 
-## Be Vietnam Pro
+## Roboto
 
-- Project: https://fonts.google.com/specimen/Be+Vietnam+Pro
-- Designers: Lâm Bảo, Tony Le, ViệtAnh Nguyễn
-- License: SIL Open Font License 1.1 (Google Fonts family license)
-- Use: CSS font family from Google Fonts; no font files distributed in this repository by this change.
+- Source: @fontsource-variable/roboto 6.0.1 (Latin and Vietnamese, normal, weights 100–900).
+- Copyright 2011 The Roboto Project Authors (https://github.com/googlefonts/roboto-classic).
+- License: SIL Open Font License 1.1, included in static/fonts/Roboto-LICENSE.txt.
+- Usage: locally served WOFF2 files for the authenticated workspace.
 
 ## Lucide icon design reference
 

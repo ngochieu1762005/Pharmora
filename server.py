@@ -42,6 +42,9 @@ ALLOWED_STATIC = {'/': 'index.html', '/index.html': 'index.html', '/login': 'log
                   '/design.css': 'design.css', '/design.js': 'design.js',
                   '/typography.css': 'typography.css', '/icons.js': 'icons.js',
                   '/app.css': 'app.css'}
+for subset in ('latin','vietnamese'):
+    font_path=f'fonts/roboto-{subset}-wght-normal.woff2'
+    ALLOWED_STATIC['/'+font_path]=font_path
 
 
 @contextmanager
@@ -414,7 +417,7 @@ class Handler(BaseHTTPRequestHandler):
             data=(STATIC/filename).read_bytes()
             typ=mimetypes.guess_type(filename)[0] or 'text/plain'
             self.send_response(200)
-            self.headers_common(typ+'; charset=utf-8',len(data))
+            self.headers_common('font/woff2' if filename.endswith('.woff2') else typ+'; charset=utf-8',len(data))
             if self.command!='HEAD':self.wfile.write(data)
         except (BrokenPipeError,ConnectionResetError):return
         except ApiError as e:self.reply(e.status,{'error':str(e)})
@@ -828,7 +831,8 @@ class Handler(BaseHTTPRequestHandler):
             return {'ok':True,'id':rid,'matched':matched},None
         if path=='/api/copilot':
             question=require_text(data.get('question'),'Nội dung tra cứu',2,300)
-            settings=copilot.config(uid) if data.get('use_ai') is True else None
+            use_ai=data.get('use_ai',True) is True
+            settings=copilot.config(uid) if use_ai else None
             task=None
             if settings:
                 try:
@@ -837,7 +841,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not task:print('Copilot:',reason,flush=True)
                 except ApiError:
                     pass
-            fallback=data.get('use_ai') is True and not task
+            fallback=not task and (settings is not None or data.get('use_ai') is True)
             result={'sources':[],'matches':[],'mode':'ai' if task else 'local',
                     'notice':'AI tạm thời chưa khả dụng.' if fallback else '','message':'','answer':''}
             with database() as c:

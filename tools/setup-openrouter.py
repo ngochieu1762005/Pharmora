@@ -70,7 +70,7 @@ def main():
     write_file(unit,'[Service]\nEnvironmentFile='+str(env)+'\n')
     for args in (['daemon-reload'],['restart','pharmora'],['is-active','pharmora']):
         subprocess.run(['systemctl',*args],check=True)
-    print('Đã cấu hình. Mở Trợ lý dược sĩ, tích Hỗ trợ bằng AI và gửi câu hỏi để kiểm tra API.')
+    print('Đã cấu hình. Mở Trợ lý dược sĩ và gửi câu hỏi để kiểm tra API.')
 
 
 if __name__=='__main__':

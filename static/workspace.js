@@ -339,22 +339,19 @@ async function copilotPage(){
     <form id="copilotForm" class="copilot-compose"><input class="ws-input" id="copilotText" aria-label="Câu hỏi" autocomplete="off" maxlength="300" required>
     <button class="ws-btn" id="askCopilot">Gửi ↗</button></form>
   </section><aside class="ws-card ws-panel">
-    ${info.configured?`<label class="ws-check"><input id="useAI" type="checkbox"> Hỗ trợ bằng AI</label>
-    <p class="pv-note">Khi bật, câu hỏi được gửi đến dịch vụ AI bên ngoài.</p>`:''}
     <h2 class="ws-section-title">Thử hỏi</h2><div class="pv-presets" id="askExamples"></div>
-    <div class="ws-banner warn">Không nhập thông tin bệnh nhân hoặc dữ liệu nhạy cảm. Copilot không tư vấn điều trị.</div>
+    <div class="ws-banner warn">${info.configured?'Câu hỏi được gửi đến dịch vụ AI bên ngoài. ':''}Không nhập thông tin bệnh nhân hoặc dữ liệu nhạy cảm. Copilot không tư vấn điều trị.</div>
   </aside></div>`);
-  const input=$('#copilotText'),log=$('#chatMessages'),toggle=$('#useAI'),clear=$('#clearChat');
+  const input=$('#copilotText'),log=$('#chatMessages'),clear=$('#clearChat');
   const render=()=>{
     if(!log.isConnected)return;
     log.innerHTML=S.messages.length?S.messages.map(m=>`<div style="white-space:pre-wrap;overflow-wrap:anywhere" class="msg ${m.role==='user'?'user':'bot'}">${esc(m.text)}</div>`).join(''):
       '<div class="msg bot">Nhập tên thuốc, mã sản phẩm hoặc số lô để kiểm tra dữ liệu của nhà thuốc.</div>';
     log.scrollTop=log.scrollHeight;
     $('#askCopilot').disabled=input.disabled=clear.disabled=Boolean(S.asking);
-    if(toggle)toggle.disabled=Boolean(S.asking);
   };
   const examples=()=>{
-    const ai=toggle?.checked;
+    const ai=info.configured;
     input.placeholder=ai?'Hỏi về kho hoặc doanh thu…':'Tên thuốc, số lô, từ khóa…';
     const choices=ai?['Paracetamol còn bao nhiêu?','Lô nào hết hạn trong 30 ngày tới?','Thuốc nào dưới ngưỡng tồn?','Doanh thu 7 ngày qua?']:['Paracetamol','Vitamin C','PAR-0427'];
     const box=$('#askExamples');
@@ -366,14 +363,13 @@ async function copilotPage(){
       box.append(b);
     }
   };
-  if(toggle)toggle.onchange=examples;
   examples();render();
   clear.onclick=()=>{S.messages=[];render()};
   $('#copilotForm').onsubmit=async event=>{
     event.preventDefault();
     const question=input.value.trim();
     if(!question||S.asking)return;
-    const use_ai=Boolean(toggle?.checked);
+    const use_ai=Boolean(info.configured);
     S.asking=true;input.value='';
     const reply={role:'bot',text:use_ai?'Đang phân tích câu hỏi…':'Đang tra cứu…'};
     S.messages.push({role:'user',text:question},reply);

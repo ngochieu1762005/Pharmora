@@ -213,6 +213,17 @@ class ApiTests(unittest.TestCase):
         self.assertIn(".section-kicker,.section-kicker.light", css)
         self.assertNotIn("'Be Vietnam Pro'", css)
 
+    def test_workspace_roboto_and_default_assistant(self):
+        c=Client(self.base)
+        html=c.req('/app')[1]
+        for subset in ('latin','vietnamese'):
+            path=f'/fonts/roboto-{subset}-wght-normal.woff2'
+            self.assertIn(path.encode(),html)
+            self.assertTrue(c.req(path)[1].startswith(b'wOF2'))
+        for page in ('/','/login','/register'):
+            self.assertNotIn(b'/fonts/roboto-',c.req(page)[1])
+        self.assertNotIn(b'id="useAI"',c.req('/workspace.js')[1])
+
     def test_10_unified_stylesheet_and_asset_pipeline(self):
         import importlib.util
         builder = Path(__file__).resolve().parent / 'tools' / 'build_assets.py'
@@ -383,7 +394,7 @@ class ApiTests(unittest.TestCase):
         server.init_database()
         self.assertEqual(client.req('/api/me')[1]['user']['pharmacy_name'],'Bản chụp')
 
-    def test_openrouter_is_opt_in_and_scoped(self):
+    def test_openrouter_default_is_scoped(self):
         from unittest.mock import patch
         a=Client(self.base);a.register('router1@test.vn','Pharmacy A',True)
         b=Client(self.base);b.register('router2@test.vn','Pharmacy B')
@@ -393,8 +404,7 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(a.req('/api/copilot/status')[1],{'configured':True})
             self.assertFalse(b.req('/api/copilot/status')[1]['configured'])
             query={'question':'Thuốc nào cần nhập thêm?'}
-            self.assertEqual(a.req('/api/copilot',query,'POST')[1]['mode'],'local')
-            query['use_ai']=True
+            self.assertEqual(a.req('/api/copilot',dict(query,use_ai=False),'POST')[1]['mode'],'local')
             self.assertEqual(b.req('/api/copilot',query,'POST')[1]['mode'],'local')
             http.assert_not_called()
             result=http.return_value.getresponse.return_value

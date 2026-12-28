@@ -3,7 +3,7 @@
 
 ## Copilot qua OpenRouter (tùy chọn)
 
-Mặc định Copilot tra cứu trên máy chủ nhà thuốc. Để bật AI trên VPS Ubuntu đã cài phiên bản 0.4.0, chạy bằng root sau khi cập nhật mã nguồn và database:
+Copilot tự dùng AI khi gửi câu hỏi nếu tài khoản đã được cấp quyền và máy chủ đã cấu hình. Tài khoản khác tiếp tục tra cứu nội bộ. Khu vực sau đăng nhập dùng Roboto tiếng Việt phục vụ từ máy chủ. Để bật AI trên VPS Ubuntu đã cài phiên bản 0.4.0, chạy bằng root sau khi cập nhật mã nguồn và database:
 
 ```bash
 cd /opt/Pharmora
@@ -16,7 +16,7 @@ Nhập email tài khoản **trên website**, kiểm tra đúng tên nhà thuốc
 
 Công cụ thay thế cấu hình OpenRouter, giới hạn ở tài khoản được chọn và khởi động lại dịch vụ. Tệp môi trường `/etc/pharmora/openrouter.env` do root quản lý, quyền 600. Biến dùng riêng là `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` (lưu riêng trên máy chủ, nhập mã mô hình khi cài lần đầu, giữ nguyên khi đổi khóa) và `PHARMORA_AI_USER_IDS` (các ID cách nhau bằng dấu phẩy). Khi đổi database hoặc phục hồi bản sao, kiểm tra lại các ID trước khi bật AI. Để tắt, đặt `PHARMORA_AI_USER_IDS=` trống và khởi động lại dịch vụ.
 
-Mở **Trợ lý dược sĩ**, tích **Hỗ trợ bằng AI** rồi gửi “Lô nào sắp hết hạn trong 30 ngày tới?”. Giao diện không hiển thị tên nhà cung cấp hoặc mô hình. Khi gặp lỗi, quản trị viên có thể xem nhật ký dịch vụ trên máy chủ. Chỉ gửi câu hỏi hiện tại kèm chỉ dẫn phân loại và cấu trúc JSON. Không gửi nội dung tệp, giỏ hàng, danh sách thuốc hay lịch sử trò chuyện từ database. Không đưa thông tin bệnh nhân hay bí mật vào câu hỏi. Hệ thống yêu cầu nhà cung cấp hỗ trợ ZDR và structured outputs. Lỗi API, timeout hoặc quá 8 yêu cầu/phút sẽ có thông báo và chuyển về tìm kiếm nội bộ.
+Mở **Trợ lý dược sĩ** và gửi “Lô nào sắp hết hạn trong 30 ngày tới?”. Giao diện không hiển thị tên nhà cung cấp hoặc mô hình. Khi gặp lỗi, quản trị viên có thể xem nhật ký dịch vụ trên máy chủ. Chỉ gửi câu hỏi hiện tại kèm chỉ dẫn phân loại và cấu trúc JSON. Không gửi nội dung tệp, giỏ hàng, danh sách thuốc hay lịch sử trò chuyện từ database. Không đưa thông tin bệnh nhân hay bí mật vào câu hỏi. Hệ thống yêu cầu nhà cung cấp hỗ trợ ZDR và structured outputs. Lỗi API, timeout hoặc quá 8 yêu cầu/phút sẽ có thông báo và chuyển về tìm kiếm nội bộ.
 
 Mô hình xác định loại câu hỏi và từ khóa. Backend lấy kết quả từ dữ liệu đã lưu, không cho mô hình thực thi SQL hay sửa kho. Hỗ trợ tìm thuốc và tài liệu, lô cách ly, lô hết hạn, tồn thấp, hạn dùng sắp tới và tổng doanh thu nhà thuốc trong 1, 7, 30, 60 hoặc 90 ngày. Không hỗ trợ chẩn đoán hoặc tư vấn điều trị. Không cần embeddings.
 
