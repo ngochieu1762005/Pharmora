@@ -173,3 +173,76 @@ body.pv-dialog-open{overflow:hidden}
   .pv-loading__head{height:29px}
   .pv-loading__line{height:11px}
 }
+
+/* Pharmacy overview and onboarding */
+.pv-cover{background:radial-gradient(ellipse at 85% 72%,#c4f2e1,transparent 54%),linear-gradient(115deg,#f6fbfa,#e7f7f3);color:#102f34}
+.pv-split{display:grid;grid-template-columns:1fr 46%;gap:5%;align-items:center;padding-block:clamp(62px,7vw,112px)}
+.pv-tag,.pv-example{display:inline-flex;align-items:center;gap:9px;border-radius:50px;font-size:12px;font-weight:700;background:#d6f3e9;color:#006a56;padding:7px 13px}
+.pv-tag:before{content:"";width:8px;height:8px;background:#029c78;border-radius:50%;box-shadow:0 0 0 3px #b4ebd9}
+.pv-pitch h1{font-size:clamp(36px,4.55vw,67px);letter-spacing:-.053em;line-height:1.14;margin:24px 0}
+.pv-pitch h1 span{color:#047869}
+.pv-pitch p{font-size:18px;line-height:1.7;color:#46635f;max-width:480px}
+.pv-links{display:flex;gap:26px;align-items:center;margin:32px 0 16px;color:#07584e;font-size:15px;font-weight:bold}
+.pv-links a:last-child:hover{text-decoration:underline}
+.pv-pitch small{color:#526d69;font-size:13px}
+.pv-sample{position:relative;isolation:isolate}
+.pv-sample:before,.auth-brand-panel:after{content:"";position:absolute;inset:-6%;background:radial-gradient(#08867555 1px,transparent 1.4px) 0 0/17px 17px;mask-image:linear-gradient(120deg,black,transparent 46%,black);z-index:-1;pointer-events:none}
+.pv-screen{border:1px solid #d6ebe6;background:white;border-radius:24px;box-shadow:0 28px 54px -20px #104c4845,0 0 0 9px #ffffff60;padding:clamp(18px,2vw,32px);font-size:15px}
+.pv-line,.pv-report,.pv-numbers,.pv-drug{display:flex;align-items:center;justify-content:space-between}
+.pv-line strong{font-size:21px;letter-spacing:-.03em}
+.pv-example{font-size:11px}
+.pv-report{background:linear-gradient(110deg,#073e40,#067666);padding:24px 20px;color:#c6ece5;font-size:13px;border-radius:16px;margin-top:20px}
+.pv-report b,.pv-numbers b{display:block;font-size:clamp(20px,1.9vw,29px);margin-top:8px;letter-spacing:-.04em;color:white}
+.pv-report svg{width:44%}
+.pv-numbers{font-size:13px;color:#526561;margin:24px 0;border-bottom:1px solid #e1edea;padding-bottom:20px}
+.pv-numbers div{flex:1;text-align:center}
+.pv-numbers div+div{border-left:1px solid #dfebe9}
+.pv-numbers b{color:#153b39;font-size:22px}
+.pv-numbers div:last-child b{color:#ac550b}
+.pv-drug{gap:12px;margin-top:16px;font-weight:bold;font-size:14px}
+.pv-drug small{display:block;font-size:12px;color:#627674;margin-top:4px;font-weight:400}
+.pv-drug span{margin-left:auto;background:#fff1d9;color:#954807;font-size:12px;padding:6px 10px;border-radius:8px}
+.pv-drug i{display:grid;place-items:center;background:#fff2df;width:40px;height:40px;border-radius:12px;color:#c66710}
+.pv-drug i:before{content:"";width:10px;height:21px;border-radius:10px;border:2px solid;transform:rotate(40deg);background:linear-gradient(currentColor 50%,transparent 50%)}
+.pv-drug:last-child :is(i,span){background:#dcf7ee;color:#06735c}
+.auth-page .auth-brand-panel{background:radial-gradient(ellipse at right bottom,#087665,transparent 70%),#073637;isolation:isolate;overflow:hidden}
+.auth-page .auth-brand-panel:after{inset:0;background:radial-gradient(#b3ffe677 1px,transparent 1.4px) 0 0/20px 20px;mask-image:linear-gradient(135deg,transparent 52%,#000);z-index:0}
+.auth-page .auth-brand-main h1 em{color:#94f4cf}
+.auth-page .auth-form-panel{background:white}
+.auth-page input:focus,.workspace-page .ws-input:focus{outline:3px solid #09a98524;border-color:#04816a}
+.auth-page .form-submit,.workspace-page .ws-btn:not(.soft,.danger){background:#006d60;color:white;box-shadow:0 3px 6px #004a4020}
+.workspace-page{background:#f3f7f9}
+.workspace-page .ws-sidebar{background:#0b3136;border:none;color:white}
+.ws-sidebar :is(.logo,.logo .brand-light,.ws-nav button,.small-link,.ws-user-name,.ws-pharmacy b,.ws-sidebar-close){color:#edf9f6}
+.ws-sidebar .ws-nav button .nav-ic{color:#a5d1cb}
+.ws-sidebar .ws-nav button:hover,.ws-sidebar .ws-pharmacy{background:#174449;border-color:#31595d}
+.ws-sidebar .ws-nav button.active,.ws-sidebar .ws-nav button.active .nav-ic{background:#a4f1d6;color:#073736}
+.ws-sidebar :is(.ws-label,.ws-pharmacy small,.ws-user small){color:#a2c6c5}
+.ws-sidebar .sidebar-bottom{border-color:#31595d}
+.workspace-page .ws-card{border:1px solid #dfe9ec;box-shadow:0 3px 7px #132f3805}
+.workspace-page .ws-stat{min-height:138px;position:relative;transition:box-shadow .18s}
+.ws-stat .pv-jump{position:absolute;inset:0;width:100%;background:transparent;border:0;border-radius:inherit}
+.ws-stat .pv-jump:hover,.ws-stat .pv-jump:focus-visible{outline:2px solid #168e79;outline-offset:-2px}
+.ws-stat:nth-child(2) .stat-symbol{background:#e2efff;color:#2855ac}
+.ws-stat:nth-child(3) .stat-symbol{background:#efeaff;color:#6644ba}
+.workspace-page .ws-table thead th{background:#f1f6f8;color:#395461}
+.workspace-page .ws-table tbody tr:hover{background:#f0faf7}
+.workspace-page .ws-stat .stat-caption{color:#526869}
+@media(max-width:900px){
+ .pv-split{grid-template-columns:1fr;padding-block:46px;gap:42px;max-width:620px}
+ .pv-pitch h1{font-size:clamp(32px,8.4vw,52px);margin:18px 0}
+ .pv-pitch p{font-size:16px}
+ .pv-links{margin-top:22px;gap:18px;font-size:14px;flex-wrap:wrap}
+ .pv-links .btn{width:auto;padding-inline:18px}
+ .pv-sample:before{inset:-12px}
+ .pv-report{padding:17px 12px}
+ .pv-report svg{width:39%}
+ .pv-numbers,.pv-drug span{font-size:11px}
+ .pv-drug{gap:7px;font-size:12px}
+ .pv-drug span{padding:5px}
+ .workspace-page .ws-stat{min-height:116px}
+}
+.workspace-page .pv-empty{display:grid;justify-items:center;align-content:center;gap:10px;text-align:center;min-height:245px;padding:24px 8px;background:linear-gradient(#f6faf9,white);border-radius:14px;font-size:15px}
+.workspace-page .pv-empty svg{width:76px;height:50px;margin:0 0 8px}
+.pv-empty span{color:#546a6c;font-size:13px;line-height:1.5}
+.pv-empty button{margin-top:6px}
