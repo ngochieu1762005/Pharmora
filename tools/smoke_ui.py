@@ -46,9 +46,21 @@ def check(browser,width,client):
     p.fill('#inventorySearch','PAR-0427')
     assert p.locator('[data-detail]').count()==1
     nav('sales','#saleSearch')
+    p.fill('#saleSearch','8936000000106')
+    p.press('#saleSearch','Enter')
+    for value in ('10.000','10000','10,000','10 000'):
+        p.fill('#cashGiven',value)
+        assert p.inner_text('#cashChange')=='Tiền trả lại 3.500 ₫'
+    p.fill('#cashGiven','5.000')
+    assert p.inner_text('#cashChange')=='Còn thiếu 1.500 ₫'
+    p.fill('#cashGiven','10.00')
+    assert 'Nhập số tiền' in p.inner_text('#cashChange')
+    p.click('#cashExact')
+    assert p.inner_text('#cashChange')=='Tiền trả lại 0 ₫'
+    p.click('[data-dec]')
     p.fill('#saleSearch','8936000000101')
     p.press('#saleSearch','Enter')
-    p.fill('#cashGiven','50000')
+    p.fill('#cashGiven','50.000')
     assert '18' in p.inner_text('#cashChange')
     p.check('#saleVerified')
     p.click('#checkoutButton')

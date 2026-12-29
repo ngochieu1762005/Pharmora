@@ -114,11 +114,19 @@ async function openReceipt(id){
     });
 }
 
+function parseCash(value){
+  const text=value.trim();
+  if(!text)return null;
+  if(!/^(?:[0-9]+|[0-9]{1,3}([., ])[0-9]{3}(?:\1[0-9]{3})*)$/.test(text))return NaN;
+  const amount=Number(text.replace(/[., ]/g,''));
+  return Number.isSafeInteger(amount)?amount:NaN;
+}
+
 function bindCash(total){
   const cash=$('#cashGiven'),result=$('#cashChange');
   cash.oninput=()=>{
-    const diff=cash.valueAsNumber-total;
-    result.textContent=!cash.value?'':!cash.validity.valid?'Nhập số tiền nguyên, không âm.':
+    const amount=parseCash(cash.value),diff=amount-total;
+    result.textContent=amount===null?'':Number.isNaN(amount)?'Nhập số tiền như 10000 hoặc 10.000.':
       diff<0?'Còn thiếu '+money(-diff):'Tiền trả lại '+money(diff);
   };
   $('#cashExact').onclick=()=>{cash.value=total;cash.oninput()};
