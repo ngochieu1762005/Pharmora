@@ -5,6 +5,7 @@ No online clinical or regulatory integrations are implied.
 """
 import argparse
 import copilot
+import features
 import unicodedata
 import base64
 import binascii
@@ -42,6 +43,8 @@ ALLOWED_STATIC = {'/': 'index.html', '/index.html': 'index.html', '/login': 'log
                   '/design.css': 'design.css', '/design.js': 'design.js',
                   '/typography.css': 'typography.css', '/icons.js': 'icons.js',
                   '/app.css': 'app.css'}
+for filename in ('suite.js','app.webmanifest','sw.js','mark.svg','offline.html'):
+    ALLOWED_STATIC['/'+filename]=filename
 for subset in ('latin','vietnamese'):
     font_path=f'fonts/roboto-{subset}-wght-normal.woff2'
     ALLOWED_STATIC['/'+font_path]=font_path
@@ -171,6 +174,7 @@ def init_database():
         c.execute("""UPDATE batches SET status='quarantine' WHERE status='active' AND EXISTS(
           SELECT 1 FROM recalls r WHERE r.pharmacy_id=batches.pharmacy_id
           AND (r.product_id IS NULL OR r.product_id=batches.product_id) AND r.lot=batches.lot COLLATE NOCASE)""")
+        features.migrate(c)
         c.commit()
 
 
@@ -196,17 +200,32 @@ def reference_text(data):
 
 
 def reference_matches(conn, pharmacy, question):
-    words = set(re.findall(r'\w{2,}', question.casefold())) - {'có','là','của','cho','và','như','nào','bao','nhiêu'}
-    hits = []
-    for doc in conn.execute('SELECT title,content FROM reference_docs WHERE pharmacy_id=?', (pharmacy,)):
-        for page, body in enumerate(doc['content'].split('\f'), 1):
-            for paragraph in body.splitlines():
-                tokens = set(re.findall(r'\w+', paragraph.casefold()))
-                score = len(tokens & words)
-                if score:
-                    hits.append((score, doc['title'], page, paragraph.strip()[:600]))
-                    hits.sort(key=lambda hit: -hit[0])
-                    del hits[3:]
+    import math
+    from collections import Counter
+    def terms(text):return re.findall(r'\w{2,}',search_key(text))
+    words=set(terms(question))-set('co la cua cho va nhu nao bao nhieu tai lieu'.split())
+    if not words:return []
+    docs=[];freq=Counter();length=0
+    for doc in conn.execute('SELECT title,content FROM reference_docs WHERE pharmacy_id=?',(pharmacy,)):
+        for page,body in enumerate(doc['content'].split('\f'),1):
+            for line in body.splitlines():
+                for start in range(0,len(line),520):
+                    paragraph=line[start:start+600].strip()
+                    tokens=terms(paragraph)
+                    if not tokens:continue
+                    length+=len(tokens)
+                    counts=Counter(w for w in tokens if w in words)
+                    freq.update(counts.keys())
+                    docs.append((doc['title'],page,paragraph,counts,len(tokens)))
+    hits=[]
+    for title,page,text,counts,size in docs:
+        if not counts:continue
+        score=sum(math.log(1+(len(docs)-freq[w]+.5)/(freq[w]+.5))*n*2.2/
+                  (n+1.2*(.25+.75*size*len(docs)/length)) for w,n in counts.items())
+        score+=2*(search_key(question) in search_key(text))
+        hits.append((score,title,page,text))
+    hits.sort(key=lambda hit:-hit[0])
+    hits=hits[:3]
     return [{'title':title,'page':page,'excerpt':excerpt} for _,title,page,excerpt in hits]
 
 
@@ -365,7 +384,8 @@ class Handler(BaseHTTPRequestHandler):
             count=int(self.headers.get('Content-Length','0'))
             if count<=0 or count>6*1024*1024 or self.headers.get('Content-Type','').split(';')[0].strip()!='application/json':
                 raise ApiError(400,'JSON không hợp lệ hoặc vượt quá 6 MB.')
-            data=json.loads(self.rfile.read(count))
+            self.raw_body=self.rfile.read(count)
+            data=json.loads(self.raw_body)
             if not isinstance(data,dict):raise ValueError()
             return data
         except (ValueError,TypeError,UnicodeDecodeError):raise ApiError(400,'Dữ liệu JSON không hợp lệ.')
@@ -427,6 +447,13 @@ class Handler(BaseHTTPRequestHandler):
                 result=self.get_api(path,parse_qs(urlsplit(self.path).query))
                 self.reply(200,result)
                 return
+            if path=='/catalog.xlsx':
+                self.require(admin=True)
+                raw=features.template()
+                self.send_response(200)
+                self.headers_common('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',len(raw))
+                if self.command!='HEAD':self.wfile.write(raw)
+                return
             filename=ALLOWED_STATIC.get(path)
             if filename is None:raise ApiError(404,'Không tìm thấy tài nguyên.')
             data=(STATIC/filename).read_bytes()
@@ -453,6 +480,7 @@ class Handler(BaseHTTPRequestHandler):
             return {'authenticated':True,'csrf':u['csrf'], 'user':{k:u[k] for k in ('id','email','full_name','role','pharmacy_name','demo')}}
         user=self.require();ph=user['pharmacy_id']
         with database() as c:
+            if path=='/api/operations':return features.status(c,user)
             if path=='/api/reports':
                 report=analytics(c,ph,params)
                 if user['role']=='admin':
@@ -489,10 +517,11 @@ class Handler(BaseHTTPRequestHandler):
                 batches=c.execute('SELECT * FROM batches WHERE pharmacy_id=? ORDER BY expires, id',(ph,)).fetchall()
                 grouped={}
                 for b in batches:grouped.setdefault(b['product_id'],[]).append(dict(b))
-                return {'products':[{**dict(p),'batches':grouped.get(p['id'],[]),'stock':sum(b['qty'] for b in grouped.get(p['id'],[])),
+                percent=features.campaign(c,ph)['percent']
+                return {'products':[{**dict(p),'sale_price':features.price(p,percent),'batches':grouped.get(p['id'],[]),'stock':sum(b['qty'] for b in grouped.get(p['id'],[])),
                                      'sellable':sum(b['qty'] for b in grouped.get(p['id'],[]) if b['expires']>=date.today().isoformat() and b['status']=='active')} for p in rows]}
             if path=='/api/customers':
-                return {'customers':[dict(x) for x in c.execute('SELECT customers.*, (SELECT COUNT(*) FROM posted_sales sales WHERE sales.customer_id=customers.id AND sales.pharmacy_id=customers.pharmacy_id) AS purchases FROM customers WHERE pharmacy_id=? ORDER BY id DESC',(ph,))]}
+                return {'customers':[dict(x) for x in c.execute('SELECT customers.*, (SELECT coalesce(sum(total/10000),0) FROM posted_sales WHERE customer_id=customers.id AND pharmacy_id=customers.pharmacy_id) points, (SELECT COUNT(*) FROM posted_sales sales WHERE sales.customer_id=customers.id AND sales.pharmacy_id=customers.pharmacy_id) AS purchases FROM customers WHERE pharmacy_id=? ORDER BY id DESC',(ph,))]}
             customer_history=re.fullmatch(r'/api/customers/(\d+)/history',path)
             if customer_history:
                 cid=int(customer_history.group(1))
@@ -549,7 +578,7 @@ class Handler(BaseHTTPRequestHandler):
                 return {'configured':bool(settings)}
             if path=='/api/ocr/status':return ocr_status()
             if path=='/api/ai/status':
-                return {'inventory_forecast':'Thống kê từ lịch sử bán; chưa dùng mô hình ML đã huấn luyện',
+                return {'inventory_forecast':'Hồi quy Ridge hoặc trung bình 30 ngày tùy lịch sử bán',
                         'ocr':ocr_status()['message'],
                         'barcode':'Browser BarcodeDetector (nếu được hỗ trợ) hoặc máy quét USB',
                         'drug_interactions':'Chưa kết nối kho tương tác lâm sàng đã thẩm định',
@@ -561,7 +590,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if not self.origin_ok():raise ApiError(403,'Nguồn yêu cầu không được chấp nhận.')
             path=urlsplit(self.path).path
-            if path not in {'/api/register','/api/login','/api/logout','/api/password','/api/users','/api/products','/api/stock/import','/api/stock/adjust',
+            if path=='/api/sepay':
+                payload=self.json_body()
+                with database() as c:
+                    ok=self.transaction(c,lambda:features.webhook(c,self.headers,self.raw_body,payload))
+                return self.reply(200 if ok else 403,{'success':ok})
+            if path not in {'/api/operations','/api/register','/api/login','/api/logout','/api/password','/api/users','/api/products','/api/stock/import','/api/stock/adjust',
                             '/api/users/status','/api/finance/expense','/api/sales/void','/api/customers/edit','/api/stock/hold','/api/sales','/api/customers','/api/recalls','/api/ocr','/api/copilot','/api/references','/api/products/edit'}:
                 raise ApiError(404,'API không tồn tại.')
             data=self.json_body() if path!='/api/logout' else {}
@@ -606,10 +640,24 @@ class Handler(BaseHTTPRequestHandler):
             with database() as c:
                 row=c.execute('SELECT id,pass_hash FROM users WHERE enabled=1 AND email=? COLLATE NOCASE',(email,)).fetchone()
                 if not verify_password(pw,row['pass_hash'] if row else DUMMY_HASH) or row is None:raise ApiError(401,'Email hoặc mật khẩu không đúng.')
-                token=self.transaction(c,lambda:self.issue_session(c,row['id']))
+                def sign_in():
+                    features.challenge(c,row['id'],data.get('otp'))
+                    return self.issue_session(c,row['id'])
+                token=self.transaction(c,sign_in)
             return {'ok':True},{'Set-Cookie':self.cookie(token)}
         user=self.require(csrf=True)
         ph=user['pharmacy_id'];uid=user['id']
+        if path=='/api/operations':
+            action=data.get('action')
+            if action in ('setup','enable','disable'):self.rate_limit('factor:'+str(uid),8,300)
+            if action=='qr':self.rate_limit('qr:'+str(uid),20,60)
+            with database() as c:
+                def work():
+                    result=features.operate(c,user,data,now(),verify_password)
+                    if action!='check':
+                        audit(c,ph,uid,'ops.'+action,{k:data[k] for k in ('id','amount','percent') if k in data and isinstance(data[k],int)})
+                    return result
+                return self.transaction(c,work),None
         if path=='/api/logout':
             try:
                 cookie=SimpleCookie();cookie.load(self.headers.get('Cookie',''))
@@ -780,6 +828,8 @@ class Handler(BaseHTTPRequestHandler):
                         return
                     sid=number(data.get('id'),'Đơn bán',1)
                     if data.get('not_delivered') is not True:raise ApiError(400,'Chỉ hủy đơn chưa giao hàng.')
+                    if c.execute("SELECT 1 FROM sales s LEFT JOIN shifts t ON s.shift_id=t.id WHERE s.id=? AND s.pharmacy_id=? AND (t.ended IS NOT NULL OR s.payment='qr')",(sid,ph)).fetchone():
+                        raise ApiError(409,'Đơn đã đóng ca hoặc nhận tiền QR. Cần đối soát hoàn tiền.')
                     changed=c.execute('UPDATE sales SET void_reason=?,void_at=? WHERE pharmacy_id=? AND id=? AND void_reason IS NULL',(reason,now(),ph,sid))
                     if not changed.rowcount:raise ApiError(409,'Không tìm thấy đơn hoặc đơn đã hủy.')
                     for line in c.execute('SELECT * FROM sale_lines WHERE sale_id=?',(sid,)):
@@ -795,7 +845,8 @@ class Handler(BaseHTTPRequestHandler):
             return {'ok':True},None
         if path=='/api/sales':
             payment=data.get('payment','unknown')
-            if payment not in ('unknown','cash','transfer','card'):raise ApiError(400,'Phương thức không hợp lệ.')
+            if payment not in ('unknown','cash','transfer','card','qr'):raise ApiError(400,'Phương thức không hợp lệ.')
+            qr=features.field(data,'qr') if payment=='qr' else ''
             cash=number(data['cash'],'Khách đưa',0,9007199254740991) if payment=='cash' and data.get('cash') is not None else None
             items=data.get('items')
             if not isinstance(items,list) or not 1<=len(items)<=50:raise ApiError(400,'Đơn bán cần 1–50 sản phẩm.')
@@ -816,7 +867,7 @@ class Handler(BaseHTTPRequestHandler):
                     expected[pid]=number(item['expected_price'],'Giá bán',0,1000000000)
                 consolidated[pid]=consolidated.get(pid,0)+qty
             request_hash=hashlib.sha256(json.dumps({
-                'payment':payment,'cash':cash,'items':sorted(consolidated.items()),'customer_id':cid,
+                'payment':payment,'cash':cash,**({'qr':qr} if qr else {}),'items':sorted(consolidated.items()),'customer_id':cid,
                 'pharmacist_verified':True,'rx_verified':data.get('rx_verified') is True,
                 'prescription_code':code
             },sort_keys=True,ensure_ascii=False).encode('utf-8')).hexdigest()
@@ -831,11 +882,14 @@ class Handler(BaseHTTPRequestHandler):
                             return existing['id'],existing['total'],True
                     if cid and not c.execute('SELECT 1 FROM customers WHERE id=? AND pharmacy_id=?',(cid,ph)).fetchone():
                         raise ApiError(404,'Không tìm thấy khách hàng.')
-                    plans=[];total=0
+                    plans=[];total=0;discount=0
+                    percent=features.campaign(c,ph)['percent']
                     for pid,qty in consolidated.items():
                         p=c.execute('SELECT * FROM products WHERE id=? AND pharmacy_id=?',(pid,ph)).fetchone()
                         if not p:raise ApiError(404,'Sản phẩm không thuộc nhà thuốc.')
-                        if pid in expected and p['price']!=expected[pid]:
+                        unit_price=features.price(p,percent)
+                        discount+=(p['price']-unit_price)*qty
+                        if pid in expected and unit_price!=expected[pid]:
                             raise ApiError(409,'Giá bán đã thay đổi. Kiểm tra đơn và xác nhận lại giá mới.')
                         if p['requires_rx'] and (data.get('rx_verified') is not True or not code):
                             raise ApiError(400,f'{p["name"]} là thuốc kê đơn. Cần xác minh đơn và nhập mã đơn hợp lệ (chưa tự kiểm tra với Bộ Y tế).')
@@ -843,14 +897,17 @@ class Handler(BaseHTTPRequestHandler):
                         rem=qty
                         for b in eligible:
                             take=min(b['qty'],rem)
-                            if take:plans.append((pid,b['id'],take,p['price'],p['name'],p['unit'],b['cost'] or None));rem-=take
+                            if take:plans.append((pid,b['id'],take,unit_price,p['name'],p['unit'],b['cost'] or None));rem-=take
                             if rem==0:break
                         if rem:raise ApiError(409,f'{p["name"]} chỉ còn {qty-rem} đơn vị đủ điều kiện bán.')
-                        total+=qty*p['price']
+                        total+=qty*unit_price
                     if cash is not None and cash<total:raise ApiError(400,'Số tiền khách đưa chưa đủ.')
                     sid=c.execute('INSERT INTO sales(pharmacy_id,customer_id,total,created_at,verified_by,prescription_code,request_key,request_hash) VALUES(?,?,?,?,?,?,?,?)',
                                   (ph,cid,total,now(),uid,code,request_key,request_hash)).lastrowid
-                    c.execute('UPDATE sales SET payment=?,cash=? WHERE id=?',(payment,cash,sid))
+                    if qr and not c.execute('UPDATE transfers SET sale=? WHERE ph=? AND uid=? AND code=? AND amount=? AND txn IS NOT NULL AND sale IS NULL AND basket=?',
+                            (sid,ph,uid,qr,total,features.basket_key(consolidated))).rowcount:raise ApiError(409,'Chưa khớp giao dịch QR hoặc mã đã sử dụng.')
+                    shift_id=features.shift(c,uid).get('id')
+                    c.execute('UPDATE sales SET payment=?,cash=?,shift_id=?,discount=? WHERE id=?',(payment,cash,shift_id,discount,sid))
                     for pid,bid,qty,price,label,unit,cost in plans:
                         c.execute('UPDATE batches SET qty=qty-? WHERE id=?',(qty,bid))
                         c.execute('INSERT INTO sale_lines(sale_id,product_id,batch_id,qty,unit_price,label,unit,cost_at_sale) VALUES(?,?,?,?,?,?,?,?)',(sid,pid,bid,qty,price,label,unit,cost))
@@ -913,7 +970,10 @@ class Handler(BaseHTTPRequestHandler):
             return {'ok':True,'id':rid,'matched':matched},None
         if path=='/api/copilot':
             question=require_text(data.get('question'),'Nội dung tra cứu',2,300)
-            use_ai=data.get('use_ai',True) is True
+            context=data.get('context','')
+            follow=bool(isinstance(context,str) and 1<len(context)<=120 and re.fullmatch(r'(?:con |the )?(?:gia|gia ban|ton kho|con bao nhieu|han dung|lo nao|tai lieu)(?: thi sao)?[ ?!.]*',search_key(question)))
+            use_ai=data.get('use_ai',True) is True and not follow
+            if follow:question=context
             settings=copilot.config(uid) if use_ai else None
             task=None
             if settings:
@@ -923,21 +983,38 @@ class Handler(BaseHTTPRequestHandler):
                     if not task:print('Copilot:',reason,flush=True)
                 except ApiError:
                     pass
-            fallback=not task and (settings is not None or data.get('use_ai') is True)
+            fallback=not follow and not task and (settings is not None or data.get('use_ai') is True)
             result={'sources':[],'matches':[],'mode':'ai' if task else 'local',
                     'notice':'AI tạm thời chưa khả dụng.' if fallback else '','message':'','answer':''}
             with database() as c:
+                if follow:
+                    task=dict(intent='references' if 'tai lieu' in search_key(data['question']) else 'lookup',term=question,days=1)
                 if not task:
                     query=search_key(question).strip(' !?.')
                     if query in ('hello','hi','chao','chao ban','xin chao'):
                         result['answer']='Xin chào! Bạn có thể hỏi về tồn kho, hạn dùng, doanh thu hoặc tìm tài liệu.'
                         return result,None
                     task=copilot.local_plan(query)
+                if task and task['intent']=='debt':
+                    if user['role']!='admin':raise ApiError(403,'Cần quyền quản trị viên.')
+                    n,amount,late=c.execute('SELECT count(*),coalesce(sum(amount-paid),0),coalesce(sum(due<?),0) FROM debts WHERE ph=? AND paid<amount',(date.today().isoformat(),ph)).fetchone()
+                    result['answer']=f'Công nợ nhà cung cấp · {n} hóa đơn, {late} quá hạn · còn {amount:,} ₫'.replace(',','.')
+                    return result,None
+                if task and task['intent']=='forecast':
+                    days=task['days']
+                    rows=forecast(c,ph,7,days)['rows']
+                    selected=[r for r in rows if r['suggested'] and search_key(task['term']) in search_key(r['name'])]
+                    selected.sort(key=lambda r:-r['suggested'])
+                    result['answer']=f'Đề xuất nhập · {days} ngày, giao hàng 7 ngày (tối đa 10 sản phẩm)\n'+('\n'.join(f"{r['name']} · {r['suggested']} {r['unit']} · {r['method']}" for r in selected[:10]) or 'Chưa có đề xuất phù hợp.')
+                    return result,None
                 if task and task['intent'] not in ('lookup','references'):
                     result['answer']=copilot.summary(c,ph,task,search_key)
                     return result,None
                 term=(task and task['term'].strip()) or question
                 result['sources']=reference_matches(c,ph,term)
+                if result['sources'] and task and task['intent']=='references':
+                    result['answer']=copilot.grounded(result['sources'],term,search_key)
+                    return result,None
                 if task and task['intent']=='references':
                     if not result['sources']:result['answer']='Không tìm thấy đoạn phù hợp trong tài liệu của nhà thuốc.'
                     return result,None
@@ -954,7 +1031,7 @@ class Handler(BaseHTTPRequestHandler):
                     lots=c.execute('SELECT lot,expires,qty,status FROM batches WHERE product_id=? AND pharmacy_id=? AND qty>0 ORDER BY expires,id',(r['id'],ph)).fetchall()
                     today=date.today().isoformat()
                     result['matches'].append({'name':r['name'],'active':r['active'],'strength':r['strength'],'form':r['form'],
-                        'requires_rx':bool(r['requires_rx']),'price':r['price'],'unit':r['unit'],
+                        'requires_rx':bool(r['requires_rx']),'price':features.price(r,features.campaign(c,ph)['percent']),'unit':r['unit'],
                         'lots':[{**dict(x),'expired':x['expires']<today} for x in lots],
                         'sellable':sum(x['qty'] for x in lots if x['expires']>=today and x['status']=='active')})
                 if len(matches)>4:result['message']=f'Hiển thị 4/{len(matches)} sản phẩm. Hãy nhập tên hoặc mã cụ thể hơn.'
@@ -1065,7 +1142,7 @@ def movements(c,ph,params):
 
 
 def receipt(c,ph,sid):
-    order=c.execute("""SELECT s.id,s.created_at,s.total,s.payment,s.cash,s.prescription_code,u.full_name operator,
+    order=c.execute("""SELECT s.id,s.created_at,s.total,s.payment,s.cash,s.discount,s.prescription_code,u.full_name operator,
         cu.name customer_name FROM posted_sales s JOIN users u ON u.id=s.verified_by
         LEFT JOIN customers cu ON s.customer_id=cu.id WHERE s.pharmacy_id=? AND s.id=?""",(ph,sid)).fetchone()
     if not order:raise ApiError(404,'Không tìm thấy đơn bán.')
@@ -1077,7 +1154,7 @@ def receipt(c,ph,sid):
 
 
 def stock_summary(c,ph):
-    return c.execute('''SELECT p.id,p.name,p.reorder_point,COALESCE(SUM(b.qty),0) physical,
+    return c.execute('''SELECT p.id,p.name,p.unit,p.reorder_point,COALESCE(SUM(b.qty),0) physical,
         SUM(CASE WHEN b.status='active' AND b.expires>=? THEN b.qty ELSE 0 END) stock
         FROM products p LEFT JOIN batches b ON b.product_id=p.id AND b.pharmacy_id=p.pharmacy_id
         WHERE p.pharmacy_id=? GROUP BY p.id ORDER BY p.name,p.id''',(date.today().isoformat(),ph)).fetchall()
@@ -1108,19 +1185,27 @@ def forecast(c,ph,lead,horizon):
         FROM posted_sales s JOIN sale_lines sl ON sl.sale_id=s.id
         WHERE s.pharmacy_id=? AND s.created_at>=? GROUP BY sl.product_id''',
         (ph,(date.today()-timedelta(days=29)).isoformat())))
+    history={}
+    today=date.today()
+    for pid,day,qty in c.execute('''SELECT l.product_id,substr(s.created_at,1,10),sum(l.qty)
+            FROM posted_sales s JOIN sale_lines l ON l.sale_id=s.id WHERE s.pharmacy_id=? AND s.created_at>=? AND s.created_at<?
+            GROUP BY l.product_id,substr(s.created_at,1,10)''',(ph,(today-timedelta(days=84)).isoformat(),today.isoformat())):
+        history.setdefault(pid,[0]*12)[12-((today-date.fromisoformat(day)).days+6)//7]+=qty
     rows=[]
     for p in products:
         total=totals.get(p['id'],0)
         # 30-day average is intentionally a transparent baseline, not a trained AI model.
         avg=total/30
-        demand=round(avg*horizon,1)
-        target=max(p['reorder_point'],round(avg*(lead+horizon)*1.2))
+        series=history.get(p['id'],[])
+        estimate,ml=features.demand(series,avg,horizon)
+        demand=round(estimate,1)
+        target=max(p['reorder_point'],round(features.demand(series,avg,lead+horizon)[0]*1.2))
         suggested=max(0,target-p['stock'])
-        rows.append({'product_id':p['id'],'name':p['name'],'stock':p['stock'],'sold_30d':total,
+        rows.append({'product_id':p['id'],'name':p['name'],'unit':p['unit'],'stock':p['stock'],'sold_30d':total,
                      'avg_daily':round(avg,2),'demand':demand,'suggested':suggested,
                      'confidence':'Dữ liệu hạn chế' if total<8 else 'Tham khảo',
-                     'method':'Bình quân 30 ngày + 20%, tối thiểu bằng ngưỡng tồn'})
-    return {'rows':rows,'lead':lead,'days':horizon,'disclaimer':'Ước tính thống kê từ doanh số thực trong hệ thống. Chưa tính mùa vụ, dịch tễ, xu hướng bên ngoài hoặc mô hình AI đã huấn luyện. Cần được người phụ trách duyệt.'}
+                     'method':'Hồi quy Ridge · 12 tuần' if ml else 'Bình quân 30 ngày + 20%, tối thiểu bằng ngưỡng tồn'})
+    return {'rows':rows,'lead':lead,'days':horizon,'disclaimer':'Hồi quy Ridge chỉ áp dụng khi đủ lịch sử bán và sai số hai tuần kiểm tra thấp hơn bình quân 4 tuần. Nếu không, dùng bình quân 30 ngày. Đề xuất có dự phòng 20% và ngưỡng tồn. Cần được người phụ trách duyệt.'}
 
 
 def main():

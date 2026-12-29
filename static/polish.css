@@ -361,3 +361,19 @@ body.workspace-page textarea::placeholder{font-family:var(--pv-font)!important}
  #printReceipt:is(.paper58,.paper80) :is(.cart-total,.pv-pair){font-size:inherit;flex-wrap:wrap;break-inside:avoid}
 }
 .cart-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 18px}.cart-tabs small{color:#526b66}
+.op-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
+.op-panel{margin-bottom:16px;overflow-wrap:anywhere}
+.op-panel :is(p,details,.ws-table-wrap,.ws-action-row),#opForm label{margin:14px 0}
+.op-panel summary{cursor:pointer;font-weight:600}
+.op-panel small,#opForm small{display:block;margin:10px 0}
+#opForm label:not(.ws-check){display:grid;gap:6px}
+#opForm strong,.ws-modal>strong{overflow-wrap:anywhere;user-select:all}
+#otp{width:100%;padding:12px;border:1px solid #cdded9;border-radius:10px;font:inherit}
+@media screen{
+ body.workspace-page.night{color-scheme:dark;background:#0a1920!important;color:#e3f1ed!important;--ink:#e3f1ed;--muted:#b8d4ce}
+ body.night :is(.ws-layout,.ws-content,.ws-main,.copilot-msgs,.ws-filterbar,.pv-cash,.ws-ocr-box){background:#0a1920!important}
+ body.night :is(.ws-card,.ws-panel,.ws-modal,.ws-header,.mobile-bottom-nav,.ws-table,.ws-table tr,.ws-table td,.ws-table th,.ws-batch,.ws-input,.ws-select,.ws-textarea,.ws-small-button,.ws-btn.soft,.ws-alert-row,.pv-pair,.ws-pharmacy,.ws-stat,.ws-empty,.msg.bot,.ws-banner,.cart-line,.pv-command,.pv-filter,input,textarea,select,kbd){background:#152f38!important;color:#e3f1ed!important;border-color:#395259!important}
+ body.night :is(h1,h2,h3,h4,p,small,b,strong,label,summary,td,th,a,.ws-section-title,.cart-total,.ws-stat>div,.ws-stat>span,.ws-page-title,.ws-nav button,.mobile-bottom-nav button,.ws-card-top,.ws-table-wrap,.ws-user-name,.ws-label,.ws-stat strong,.ws-page-title p,.ws-stat small,.ws-banner *){color:#deefeb!important}
+ body.night :is(.ws-nav button.active,.pill,.pill *,.ws-sidebar .active *,.ws-btn.soft:hover){background:#9de9ce!important;color:#083b32!important}
+ body.night ::placeholder{color:#9ab7b6}
+}

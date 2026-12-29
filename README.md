@@ -1,5 +1,38 @@
 # PharmaVision AI
 
+## Vận hành và cài đặt trên Ubuntu
+
+Sau khi kéo mã về, chạy trong thư mục dự án bằng root trên VPS đang sử dụng cấu hình chuẩn.
+
+~~~bash
+apt-get update &&
+apt-get install -y python3-openpyxl python3-defusedxml &&
+bash tools/upgrade-ubuntu.sh
+~~~
+
+- Vào **Vận hành** để mở/chốt ca, đổi giao diện và bật xác thực hai lớp. Khai báo tài khoản TOTP trong ứng dụng xác thực bằng khóa thủ công, 6 số, chu kỳ 30 giây. Lưu mã dự phòng một lần ở nơi riêng. Đồng bộ giờ trên máy chủ và điện thoại. Khóa TOTP nằm trong SQLite, cần bảo vệ cả bản sao lưu. Sau khi bật, các phiên khác bị đăng xuất.
+- Quản trị viên tải mẫu Excel trong **Vận hành → Nhập danh mục Excel**. Ghi tối đa 500 dòng liên tiếp vào trang đầu của tệp xlsx tối đa 4 MB. Giữ SKU và mã vạch dạng văn bản. Điền giá VND nguyên, ngưỡng tồn và cột kê đơn 0/1. Chỉ thêm mới sản phẩm, không sửa sản phẩm cũ hoặc tự tăng tồn.
+- Mở ca trước khi bán. Tiền dự kiến gồm tiền đầu ca cộng tiền mặt bán hàng, trừ hoàn tiền mặt do chính tài khoản ghi trong ca. Các khoản chi và công nợ có sổ riêng. Quản trị nhập hóa đơn nợ thủ công và ghi từng khoản đã trả. Kiểm tra chứng từ trước khi lưu.
+- Đặt chương trình giảm giá phần trăm đến hết ngày đã chọn cho toàn bộ danh mục không kê đơn, nhập 0 để tắt. Giá đã giảm được tính lại khi lưu đơn. Điểm tích lũy tính theo từng đơn còn hiệu lực (1 điểm mỗi 10.000 đồng, làm tròn xuống). Chưa có quy đổi điểm thành tiền.
+- **Lịch sử bán hàng → Phiếu bán → Trả hàng** ghi nhận hoàn toàn bộ đơn sau khi đã hoàn tiền bên ngoài và giữ riêng hàng trả. Doanh thu, điểm và lượng bán được điều chỉnh ở kỳ bán gốc. Không tự gửi tiền từ tài khoản ngân hàng. Không dùng hủy đơn chưa giao cho đơn đã chốt ca hoặc đơn QR đã nhận tiền.
+- **Trợ lý dược sĩ** ghi nhớ sản phẩm khớp duy nhất gần nhất trong tab cho các câu tiếp như “Giá bán?” hoặc “Tài liệu?”. Xóa hội thoại để bỏ ngữ cảnh. Truy xuất BM25 theo đoạn và trang, trích câu kèm nguồn ngay trên máy chủ. Nội dung tài liệu không được chuyển cho nhà cung cấp AI. Có thể hỏi “Dự báo nhập hàng 30 ngày?” hoặc “Công nợ nhà cung cấp?” (quản trị).
+- **Dự báo** dùng hồi quy Ridge trên doanh số 12 tuần hoàn chỉnh khi có ít nhất 8 tuần bán và có doanh số trong hai tuần đầu. Chỉ dùng nếu dự báo thử hai tuần cuối tốt hơn trung bình 4 tuần, còn lại giữ bình quân 30 ngày. Cần duyệt đề xuất, đặc biệt khi từng hết hàng.
+- Trên HTTPS, dùng tùy chọn cài ứng dụng của trình duyệt. Service worker chỉ lưu trang thông báo mất kết nối. Khi mạng gián đoạn cần đối chiếu lịch sử trước khi thử lại.
+
+### VietQR qua SePay
+
+1. Liên kết tài khoản nhận tiền với SePay. Cấu hình webhook JSON cho giao dịch tiền vào, URL https://pharmavision.hieuds.com/api/sepay (đổi tên miền nếu cần). Chọn xác thực HMAC-SHA256 và thiết lập khóa bí mật. Mã chuyển khoản gồm PV theo sau bởi 12 chữ số.
+2. Vào Vận hành xem ID nhà thuốc. Trên VPS chạy lệnh dưới đây và điền ID, mã ngân hàng, số tài khoản, khóa HMAC tại dấu nhắc ẩn. Cấu hình riêng cho một nhà thuốc mỗi VPS. Việc lưu sẽ khởi động lại dịch vụ.
+
+~~~bash
+cd /opt/Pharmora
+python3 tools/setup-sepay.py
+~~~
+
+3. Mở quầy, chọn VietQR, tạo mã và kiểm tra tên chủ tài khoản trên ứng dụng ngân hàng. Ảnh QR tải từ qr.sepay.vn với mã ngân hàng, số tài khoản, số tiền và nội dung chuyển khoản. Chỉ sau khi nhận webhook hợp lệ mới có thể lưu đơn QR. Dược sĩ vẫn cần xác nhận hoàn tất. Chưa giữ trước hàng trong kho. Đối chiếu giao dịch chưa gắn đơn tại Vận hành nếu bỏ giỏ, mất kết nối hoặc đổi giá. Không yêu cầu khách trả lại khi chưa kiểm tra giao dịch trước.
+4. Kiểm tra một giao dịch thử có kiểm soát trước khi vận hành. Nếu không nhận thông báo, kiểm tra nhật ký giao dịch trong SePay, đồng hồ VPS, cấu hình và chữ ký. Khóa nằm trong /etc/pharmora/sepay.env với quyền 600. Không chia sẻ khóa trong chat.
+
+
 
 ## Copilot qua OpenRouter (tùy chọn)
 
@@ -22,7 +55,7 @@ Mô hình xác định loại câu hỏi và từ khóa. Backend lấy kết qu�
 
 ## 0.4.0 · Báo cáo, kho và bán hàng
 
-- **Bán hàng** hỗ trợ quét mã bằng Enter, tính tiền thừa, kiểm tra giá trước khi ghi đơn, in hoặc lưu PDF phiếu bán nội bộ. Khoản tiền khách đưa chỉ dùng để tính tại quầy. Xem lại phiếu tại Lịch sử bán hàng.
+- **Bán hàng** hỗ trợ quét mã bằng Enter, tính tiền thừa, kiểm tra giá trước khi ghi đơn, in hoặc lưu PDF phiếu bán nội bộ. Khoản tiền mặt khách đưa được lưu trên đơn để in lại phiếu. Xem lại phiếu tại Lịch sử bán hàng.
 - **Báo cáo bán hàng** có bộ lọc 1–366 ngày, so sánh doanh thu với kỳ liền trước cùng độ dài, tổng theo sản phẩm và xuất CSV. Báo cáo dùng tên hiện tại để nhóm theo mã sản phẩm. Phiếu bán lưu tên và đơn vị tại thời điểm bán từ phiên bản này. Phiếu cũ dùng danh mục hiện tại nếu thiếu thông tin.
 - **Nhật ký kho** truy xuất nhập, bán, kiểm kê, tồn đầu theo ngày, lô hoặc lý do. CSV lấy trang đang xem (40 dòng). Báo cáo bán hàng xuất toàn kỳ đã lọc.
 - **Quản lý kho** tìm theo lô, nhà cung cấp, hoạt chất và mã. CSV cần nhập lấy tất cả mặt hàng dưới ngưỡng và tính số lượng còn thiếu đến ngưỡng. Dự báo thống kê là chức năng riêng.
@@ -134,14 +167,14 @@ py server.py --reset-email admin@example.com
 | Cảnh báo | Sắp hết hạn, tồn thấp, lô cách ly; quản trị viên nhập thông báo thu hồi nội bộ và tự động cách ly các lô trùng khớp |
 | Barcode | Nhập bằng USB/manual; thử quét camera nếu trình duyệt có hỗ trợ `BarcodeDetector` |
 | OCR | API nhận diện văn bản tiếng Việt/Anh qua **Tesseract cài tại máy chủ** (tùy chọn), gợi ý số lô/ngày, **không tự động ghi kho** |
-| Forecast | Phương pháp minh bạch: trung bình bán 30 ngày, thời gian giao hàng và đệm tồn kho; không tự nhận là mô hình ML |
+| Forecast | Hồi quy Ridge theo tuần hoặc bình quân 30 ngày, có thời gian giao hàng và đệm tồn kho |
 | Pharmacist Copilot | Tra cứu danh mục thuốc, hoạt chất, lô, số lượng có thể bán và trạng thái cách ly **từ DB nội bộ** |
 | Smart Customer Profile | Tên, liên hệ, cờ đồng ý, ghi chú sức khỏe tự khai nếu đã đồng ý; xem lịch sử đơn mua và mã đơn; quản trị viên xóa hồ sơ |
 | Theo dõi | Dashboard KPI dựa trên dữ liệu đã ghi, lịch sử bán, nhật ký thao tác, xuất CSV danh mục |
 
 ## Những tính năng **chưa triển khai**
 
-- **AI chuyên sâu:** chưa có mô hình ML dự báo đa biến có mùa vụ/dịch tễ hoặc mô hình thực tế đã hiệu chỉnh; hiện chỉ có baseline thống kê.
+- **AI chuyên sâu:** chưa có mô hình ML dự báo đa biến có mùa vụ/dịch tễ hoặc mô hình thực tế đã hiệu chỉnh.
 - **Dữ liệu thuốc và tương tác:** chưa có bộ dữ liệu lâm sàng được thẩm định, không xác nhận tương tác, liều dùng, chống chỉ định và thay thế thuốc.
 - **Hệ thống CSDL về dược Bộ Y tế và đơn thuốc điện tử:** chưa được cấp quyền kết nối/kiểm thử, không xác minh mã đơn, chưa có gửi dữ liệu liên thông.
 - **Tự động lấy cảnh báo thu hồi:** bản này chỉ có thao tác nhập thủ công từ nguồn được xác minh.

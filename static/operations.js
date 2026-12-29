@@ -94,7 +94,7 @@ async function periodPage(moves=false,params={}){
   };
 }
 
-const payLabels={cash:'Tiền mặt',transfer:'Chuyển khoản',card:'Thẻ',unknown:'Chưa ghi nhận'};
+const payLabels={qr:'VietQR',cash:'Tiền mặt',transfer:'Chuyển khoản',card:'Thẻ',unknown:'Chưa ghi nhận'};
 function renderFinance(d,params){
   const f=d.finance,expense=f.expenses.reduce((sum,e)=>sum+e.amount,0);
   const gross=d.revenue-(f.cost.total||0);
@@ -153,13 +153,14 @@ async function openReceipt(id){
       <small>${l.qty} ${esc(l.unit)} × ${money(l.unit_price)}</small></div><b>${money(l.qty*l.unit_price)}</b></div>`).join('')}
     <div class="cart-total"><span>Tổng cộng</span>${money(order.total)}</div>
     ${order.prescription_code?`<p>Mã đơn do người bán nhập: ${esc(order.prescription_code)} (chưa xác minh điện tử)</p>`:''}
-    <p>${payLabels[order.payment]}${order.cash!=null?' · Nhận '+money(order.cash)+' · Trả lại '+money(order.cash-order.total):''}</p>
+    ${order.discount?'<p>Đã giảm '+money(order.discount)+'</p>':''}<p>${payLabels[order.payment]}${order.cash!=null?' · Nhận '+money(order.cash)+' · Trả lại '+money(order.cash-order.total):''}</p>
     <small>Phiếu bán hàng nội bộ · Không thay thế hóa đơn điện tử.</small></div>
-    <div class="modal-actions">${isAdmin()?'<button class="ws-btn danger" id="voidOrder">Hủy đơn chưa giao</button>':''}
+    <div class="modal-actions">${isAdmin()?'<button class="ws-btn danger" id="voidOrder">Hủy đơn chưa giao</button><button class="ws-btn soft" id="refundOrder">Trả hàng</button>':''}
     <select class="ws-select" id="paper" aria-label="Khổ in"><option value="">Mặc định</option><option value="58">K58</option><option value="80">K80</option></select>
     <button class="ws-btn soft" id="finishReceipt">Đóng</button>
     <button class="ws-btn" id="printSale">In phiếu / Lưu PDF</button></div>`,()=>{
       $('#paper').onchange=e=>$('#printReceipt').className='paper'+e.target.value;
+      if($('#refundOrder'))$('#refundOrder').onclick=()=>refundForm(order);
       if($('#voidOrder'))$('#voidOrder').onclick=()=>{
         closeModal();
         ledgerModal(order.id,()=>changePage('history'));

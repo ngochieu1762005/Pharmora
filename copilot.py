@@ -5,7 +5,7 @@ import os
 import re
 from datetime import date,timedelta
 
-INTENTS=('lookup','low','expiry','expired','hold','revenue','references','unsupported')
+INTENTS=('forecast','debt','lookup','low','expiry','expired','hold','revenue','references','unsupported')
 SCHEMA={
     'type':'object','additionalProperties':False,
     'properties':{
@@ -15,7 +15,7 @@ SCHEMA={
     },'required':['intent','term','days']
 }
 PROMPT="""Phân loại một truy vấn quản lý nhà thuốc, không tư vấn hay tạo số liệu.
-lookup: tra cứu sản phẩm, giá, tồn kho, số lô. low: tồn dưới ngưỡng cần bổ sung.
+forecast: dự báo lượng cần nhập theo kỳ. debt: tổng công nợ nhà cung cấp toàn nhà thuốc.\nlookup: tra cứu sản phẩm, giá, tồn kho, số lô. low: tồn dưới ngưỡng cần bổ sung.
 expiry: lô sắp hết hạn. expired: lô đã hết hạn. hold: lô cách ly.
 revenue: tổng doanh thu toàn nhà thuốc trong 1, 7, 30, 60 hoặc 90 ngày tính đến hôm nay.
 references: tìm đoạn văn trong tài liệu. unsupported: câu hỏi lâm sàng, liều dùng, tương tác,
@@ -66,6 +66,8 @@ def plan(question,key,model):
 
 def local_plan(question):
     text=' '.join(question.strip(' ?!.').split())
+    if text in ('cong no nha cung cap','tong cong no'):return dict(intent='debt',days=1,term='')
+    if text in ('du bao nhap hang','du bao nhap hang 30 ngay'):return dict(intent='forecast',days=30,term='')
     fixed={'thuoc nao duoi nguong ton':'low','thuoc nao can nhap them':'low',
            'lo nao da het han':'expired','lo nao dang cach ly':'hold',
            'doanh thu hom nay':'revenue'}
@@ -117,3 +119,20 @@ def summary(c,ph,task,normalize):
                (' · cách ly' if r['status']=='quarantine' else '') for r in rows]
     return '\n'.join([title]+(lines[:10] or ['Không có kết quả phù hợp.'])+
                      (['Xem Quản lý kho để xem thêm.'] if len(lines)>10 else []))
+
+
+def grounded(sources,term,normalize):
+    """Extractive answer with sentence provenance. Keep documents local."""
+    words=set(normalize(term).split())
+    ranked=[]
+    for index,source in enumerate(sources,1):
+        for sentence in re.split(r'(?<=[.!?])\s+',source['excerpt']):
+            score=len(set(normalize(sentence).split()) & words)
+            if score:ranked.append((score,index,sentence))
+    seen=set();lines=[]
+    for _,index,sentence in sorted(ranked,key=lambda x:-x[0]):
+        if sentence in seen:continue
+        seen.add(sentence)
+        lines.append(f'[{index}] {sentence}')
+        if len(lines)==2:break
+    return 'Trích từ tài liệu nhà thuốc\n'+'\n'.join(lines) if lines else 'Xem đoạn trích liên quan bên dưới.'

@@ -37,6 +37,7 @@
     {page:'reports',name:'Báo cáo bán hàng',hint:'Doanh thu theo kỳ, xuất CSV'},
     {page:'movements',name:'Nhật ký kho',hint:'Tra cứu nhập xuất theo lô'},
     {page:'history',name:'Lịch sử bán hàng',hint:'Giao dịch đã lưu'},
+    {page:'operations',name:'Vận hành',hint:'Ca bán hàng, công nợ, xác thực, Excel'},
     {page:'settings',name:'Cài đặt',hint:'Nhân viên, tài khoản, quyền'}
   ];
   const entries = navigation.filter(item => sidebar.querySelector('[data-page="' + item.page + '"]'));

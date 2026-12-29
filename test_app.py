@@ -507,4 +507,115 @@ class ApiTests(unittest.TestCase):
         c=a.req('/api/customers')[1]['customers'][0]
         self.assertEqual((c['name'],c['consent_at'],c['allergies']),('Anh',None,''))
 
+    def test_shift_discount_refund(self):
+        a=Client(self.base);a.register('work@pv.vn','Work',True)
+        def op(action,**data):
+            status,r=a.req('/api/operations',dict(action=action,**data),'POST')
+            self.assertEqual(status,200,r)
+            return r
+        op('open',amount=50000)
+        op('campaign',percent=10,until_day='2099-12-31')
+        products=a.req('/api/products')[1]['products']
+        p=next(x for x in products if x['barcode']=='8936000000101')
+        self.assertEqual(p['sale_price'],28800)
+        self.assertTrue(all(x['sale_price']==x['price'] for x in products if x['requires_rx']))
+        cid=a.req('/api/customers',dict(name='Lan'),'POST')[1]['id']
+        order=dict(payment='cash',cash=30000,customer_id=cid,items=[dict(product_id=p['id'],qty=1)],pharmacist_verified=True)
+        sid=a.req('/api/sales',order,'POST')[1]['id']
+        self.assertEqual(a.req('/api/customers')[1]['customers'][0]['points'],2)
+        state=lambda:a.req('/api/operations')[1]
+        self.assertEqual(state()['shift']['expected'],78800)
+        refund=dict(id=sid,reason='Hàng trả',reference='PC123',confirmed=True)
+        op('refund',**refund)
+        self.assertEqual(a.req('/api/operations',dict(action='refund',**refund),'POST')[0],400)
+        self.assertEqual(state()['shift']['expected'],50000)
+        self.assertIn('PAR-0427',state()['refunds'][0]['items'])
+        self.assertEqual(a.req('/api/customers')[1]['customers'][0]['points'],0)
+        self.assertEqual(a.req('/api/reports')[1]['revenue'],0)
+        self.assertEqual(next(x for x in a.req('/api/products')[1]['products'] if x['id']==p['id'])['stock'],p['stock']-1)
+        op('close',amount=49000,id=state()['shift']['id'])
+        self.assertEqual(state()['shifts'][0]['expected'],50000)
+
+    def test_debt_scope(self):
+        a=Client(self.base);a.register('debt@pv.vn','Debt')
+        b=Client(self.base);b.register('other-debt@pv.vn','Other')
+        path='/api/operations'
+        debt=dict(action='debt',invoice='INV',supplier='NCC',due='2031-01-01',amount=60000)
+        self.assertEqual(a.req(path,debt,'POST')[0],200)
+        self.assertEqual(a.req(path,debt,'POST')[0],400)
+        pay=dict(action='pay',amount=40000,id=a.req(path)[1]['debts'][0]['id'],paid=0)
+        self.assertEqual(b.req(path,pay,'POST')[0],400)
+        self.assertEqual(a.req(path,pay,'POST')[0],200)
+        self.assertEqual(a.req(path,pay,'POST')[0],400)
+        self.assertEqual(a.req(path,dict(pay,paid=40000),'POST')[0],400)
+        self.assertEqual(len(a.req(path)[1]['payments']),1)
+
+    def test_factor_login(self):
+        import features,time
+        a=Client(self.base);a.register('factor@pv.vn','Factors')
+        path='/api/operations'
+        payload={'password':'securepass-2026'}
+        secret=a.req(path,dict(payload,action='setup'),'POST')[1]['secret']
+        code=features.otp(secret,int(time.time()//30))
+        recovery=a.req(path,dict(payload,action='enable',otp=code),'POST')[1]['recovery']
+        user=dict(payload,email='factor@pv.vn')
+        for token,want in [('',400),(code,400),(recovery,200),(recovery,400)]:
+            self.assertEqual(a.req('/api/login',dict(user,otp=token),'POST')[0],want)
+
+    def test_bank_confirmation(self):
+        import hashlib,hmac,time
+        from unittest.mock import patch
+        a=Client(self.base);a.register('qr@pv.vn','QR Test',True)
+        path='/api/operations'
+        cfg=dict(SEPAY_PHARMACY_ID=str(a.req(path)[1]['ph']),SEPAY_ACCOUNT='1234',SEPAY_BANK='TEST',SEPAY_WEBHOOK_SECRET='test-secret')
+        with patch.dict(server.os.environ,cfg):
+            p=next(x for x in a.req('/api/products')[1]['products'] if x['barcode']=='8936000000101')
+            code=a.req(path,dict(action='qr',amount=32000,items=[dict(product_id=p['id'],qty=1)]),'POST')[1]['code']
+            sale=dict(payment='qr',qr=code,pharmacist_verified=True,items=[dict(product_id=p['id'],qty=1)])
+            self.assertEqual(a.req('/api/sales',sale,'POST')[0],409)
+            def send(amount,sign=True):
+                payload=json.dumps(dict(id=123,code=code,transferType='in',transferAmount=amount,accountNumber='1234')).encode()
+                ts=str(int(time.time()))
+                sig=hmac.new(b'test-secret',ts.encode()+b'.'+payload,hashlib.sha256).hexdigest()
+                headers={'Content-Type':'application/json','X-SePay-Timestamp':ts,'X-SePay-Signature':'sha256='+sig if sign else 'invalid'}
+                try:
+                    with a.opener.open(Request(self.base+'/api/sepay',data=payload,headers=headers)) as r:return r.status
+                except HTTPError as e:return e.code
+            self.assertEqual(send(32000,False),403)
+            self.assertEqual(send(100),403)
+            self.assertEqual(send(32000),200)
+            self.assertEqual(send(32000),200)
+            self.assertTrue(a.req(path,dict(action='check',code=code),'POST')[1]['paid'])
+            self.assertEqual(a.req('/api/sales',sale,'POST')[0],201)
+            self.assertEqual(a.req('/api/sales',sale,'POST')[0],409)
+            self.assertEqual(a.req('/api/reports')[1]['revenue'],32000)
+
+    def test_excel_catalog(self):
+        import io,base64
+        try:import openpyxl
+        except ImportError:self.skipTest('Install openpyxl for XLSX')
+        a=Client(self.base);a.register('xlsx@pv.vn','Excel')
+        book=openpyxl.load_workbook(io.BytesIO(a.req('/catalog.xlsx')[1]))
+        def upload():
+            buf=io.BytesIO();book.save(buf)
+            return a.req('/api/operations',dict(action='import',file=base64.b64encode(buf.getvalue()).decode()),'POST')
+        book.active.append(['SKU1','Item','hộp',10000,'001',2,0])
+        book.active.append(['SKU1','Item','hộp',10000,'002',2,1])
+        self.assertEqual(upload()[0],400)
+        self.assertFalse(a.req('/api/products')[1]['products'])
+        book.active['A3']='SKU2'
+        self.assertEqual(upload()[1]['count'],2)
+        self.assertEqual(a.req('/api/products')[1]['products'][0]['barcode'],'002')
+
+    def test_ridge_and_followup(self):
+        import features
+        self.assertTrue(features.demand(list(range(1,13)),1,14)[1])
+        self.assertEqual(features.demand([1,2],2,14),(28,False))
+        a=Client(self.base);a.register('follow@pv.vn','Follow',True)
+        for q in ('Dự báo nhập hàng 30 ngày?', 'Công nợ nhà cung cấp?'):
+            self.assertTrue(a.req('/api/copilot',dict(question=q,use_ai=False),'POST')[1]['answer'])
+        query=dict(question='Giá bán?',context='Paracetamol 500mg',use_ai=False)
+        self.assertEqual(a.req('/api/copilot',query,'POST')[1]['matches'][0]['price'],32000)
+
+
 if __name__=='__main__':unittest.main()
