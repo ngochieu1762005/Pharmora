@@ -364,3 +364,30 @@ Get-Service PharmoraBackend,CaddyWeb
 **Nếu trước khi deploy bạn đã tự dừng PharmoraBackend, script sẽ giữ dịch vụ ở trạng thái dừng; hãy chạy `Start-Service PharmoraBackend` sau khi script báo thành công.** Thư mục backup: `C:\web\backups\<timestamp>`. SQLite, file `.env` và thư mục tải lên không bị ghi đè. Khi giao diện cũ vẫn còn, thử `Ctrl+Shift+R` hoặc cửa sổ ẩn danh.
 
 Thay đổi CSS tại các file nguồn `static/styles.css`, `static/mobile.css`, `static/design.css`, `static/typography.css`, `static/polish.css`, rồi chạy `python tools/build_assets.py` để cập nhật `static/app.css`. CI yêu cầu file tổng hợp này đồng bộ với nguồn.
+
+## Vận hành quầy và đối soát
+
+- Khi nhập hàng, chọn đơn vị bán nhỏ nhất đã khai báo. Ví dụ nhập 2 hộp, mỗi hộp 30 viên với giá 60.000 đ/hộp thì điền 2, 30 và 60.000. Kiểm tra dòng xem trước phải hiện 60 viên, tổng 120.000 đ. Không đổi tên đơn vị đang có tồn để thay thế việc quy đổi.
+- OCR đọc tối đa 6 ảnh mỗi lượt, một nhãn mỗi ảnh. Mở lại OCR trong cùng trang để chọn ảnh tiếp theo. Kiểm tra thủ công từng lô trước khi lưu và xóa danh sách ảnh sau khi xong.
+- Ba giỏ tạm tồn tại trong bộ nhớ của tab. Tải lại trang sẽ mất giỏ. Phải kiểm tra lại tồn khi bán. Thẻ và chuyển khoản ghi nhận phương thức do nhân viên xác nhận, chưa tích hợp ngân hàng.
+- Chỉ quản trị viên được hủy đơn chưa giao từ phiếu bán hàng. Hệ thống hoàn số lượng vào đúng lô, giữ nguyên trạng thái cách ly, ghi nhật ký và loại đơn khỏi báo cáo bán. Tiền cần xử lý riêng. Không dùng để nhận lại thuốc đã giao.
+- Để in K58/K80, chọn khổ phiếu trên web và chọn đúng cuộn giấy trong trình điều khiển máy in. Kiểm tra bản in thử.
+- Báo cáo quản trị dùng giá vốn bình quân lô làm tròn đến đồng tại lúc bán. Giá 0 được coi là thiếu. Đơn cũ thiếu giá vốn sẽ làm ẩn lãi kỳ đó. Giá trị nhập theo nhà cung cấp chỉ gồm các lượt có bản ghi giá từ phiên bản này. Hàng tồn tính ở thời điểm xem. Ghi chi phí theo ngày máy chủ, tránh ghi trùng tiền nhập hàng đã tính trong giá vốn.
+
+### Sao lưu tự động trên Ubuntu
+
+Dành cho cấu hình chuẩn ở /opt/Pharmora với SQLite tại /var/lib/pharmora/pharmavision.sqlite3.
+Chạy sau khi cập nhật thành công bằng tài khoản root.
+
+```bash
+cd /opt/Pharmora &&
+install -m 0644 tools/pharmora-backup.{service,timer} /etc/systemd/system/ &&
+systemctl daemon-reload &&
+systemctl start pharmora-backup.service &&
+systemctl enable --now pharmora-backup.timer &&
+systemctl list-timers pharmora-backup.timer
+```
+
+Lịch chạy 02:30 giờ Việt Nam. Giữ 14 bản gần nhất tại /var/backups/pharmora/daily sau khi kiểm tra toàn vẹn. Bản chụp trước mỗi lần nâng cấp được lưu riêng. Kiểm tra dung lượng ổ đĩa, sao chép bản dự phòng sang nơi lưu trữ an toàn khác và thử phục hồi trên máy riêng định kỳ. Xem kết quả bằng `journalctl -u pharmora-backup.service`.
+
+Chạy kiểm thử trình duyệt với Playwright, Chromium và Tesseract có dữ liệu tiếng Anh bằng `TEST_OCR=1 python3 tools/smoke_ui.py`.

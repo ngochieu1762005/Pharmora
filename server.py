@@ -156,6 +156,21 @@ def init_database():
         c.execute("""CREATE TABLE IF NOT EXISTS reference_docs (
             id INTEGER PRIMARY KEY, pharmacy_id INTEGER NOT NULL REFERENCES pharmacies(id),
             title TEXT NOT NULL, content TEXT NOT NULL)""")
+        for table,fields in {
+            'sales':{'payment':"TEXT DEFAULT 'unknown'",'cash':'INTEGER','void_reason':'TEXT','void_at':'TEXT'},
+            'sale_lines':{'cost_at_sale':'INTEGER'},
+            'stock_moves':{'supplier':'TEXT','purchase_price':'INTEGER','pack_size':'INTEGER','pack_cost':'INTEGER'}
+        }.items():
+            known={r['name'] for r in c.execute(f'PRAGMA table_info({table})')}
+            for key,definition in fields.items():
+                if key not in known:c.execute(f'ALTER TABLE {table} ADD COLUMN {key} {definition}')
+        c.execute('CREATE VIEW IF NOT EXISTS posted_sales AS SELECT * FROM sales WHERE void_reason IS NULL')
+        c.execute("""CREATE TABLE IF NOT EXISTS expenses(
+          id INTEGER PRIMARY KEY,pharmacy_id INTEGER REFERENCES pharmacies(id),
+          actor INTEGER REFERENCES users(id),label TEXT,amount INTEGER,created_at TEXT)""")
+        c.execute("""UPDATE batches SET status='quarantine' WHERE status='active' AND EXISTS(
+          SELECT 1 FROM recalls r WHERE r.pharmacy_id=batches.pharmacy_id
+          AND (r.product_id IS NULL OR r.product_id=batches.product_id) AND r.lot=batches.lot COLLATE NOCASE)""")
         c.commit()
 
 
@@ -438,7 +453,19 @@ class Handler(BaseHTTPRequestHandler):
             return {'authenticated':True,'csrf':u['csrf'], 'user':{k:u[k] for k in ('id','email','full_name','role','pharmacy_name','demo')}}
         user=self.require();ph=user['pharmacy_id']
         with database() as c:
-            if path=='/api/reports':return analytics(c,ph,params)
+            if path=='/api/reports':
+                report=analytics(c,ph,params)
+                if user['role']=='admin':
+                    keys=(ph,report['start'],report['end']+'T23:59:59.999999')
+                    def rows(sql):return list(map(dict,c.execute(sql,keys)))
+                    report['finance']={
+                      'payments':rows('SELECT payment,SUM(total) total FROM posted_sales WHERE pharmacy_id=? AND created_at BETWEEN ? AND ? GROUP BY payment'),
+                      'cost':rows('SELECT SUM(l.qty*l.cost_at_sale) total,COUNT(*)-COUNT(l.cost_at_sale) missing FROM posted_sales s JOIN sale_lines l ON s.id=l.sale_id WHERE s.pharmacy_id=? AND s.created_at BETWEEN ? AND ?')[0],
+                      'suppliers':rows("SELECT supplier,SUM(COALESCE(change_qty/pack_size*pack_cost,change_qty*purchase_price)) total,COUNT(*) entries FROM stock_moves WHERE pharmacy_id=? AND created_at BETWEEN ? AND ? AND kind='import' AND purchase_price IS NOT NULL GROUP BY supplier ORDER BY total DESC"),
+                      'expenses':rows('SELECT * FROM expenses WHERE pharmacy_id=? AND created_at BETWEEN ? AND ? ORDER BY id DESC'),
+                      'staff':rows('SELECT u.full_name,COUNT(*) orders,SUM(total) total FROM posted_sales s JOIN users u ON u.id=s.verified_by WHERE s.pharmacy_id=? AND s.created_at BETWEEN ? AND ? GROUP BY u.id'),
+                      'stock':dict(c.execute('SELECT SUM(qty*cost) total,SUM(CASE WHEN cost=0 AND qty>0 THEN 1 ELSE 0 END) missing FROM batches WHERE pharmacy_id=?',(ph,)).fetchone())}
+                return report
             if path=='/api/movements':return movements(c,ph,params)
             if path=='/api/receipt':return receipt(c,ph,number(params.get('id',[''])[0],'Mã đơn',1))
             if path=='/api/dashboard':
@@ -447,9 +474,9 @@ class Handler(BaseHTTPRequestHandler):
                 low=sum(p['stock']<p['reorder_point'] for p in products)
                 expiry=c.execute('SELECT COUNT(*) FROM batches WHERE pharmacy_id=? AND qty>0 AND expires<=? AND status="active"',
                                  (ph,(date.today()+timedelta(days=60)).isoformat())).fetchone()[0]
-                daily=c.execute('SELECT substr(created_at,1,10) day,SUM(total) amount,COUNT(*) orders FROM sales WHERE pharmacy_id=? GROUP BY day ORDER BY day DESC LIMIT 7',(ph,)).fetchall()
-                revenue=c.execute('SELECT COALESCE(SUM(total),0),COUNT(*) FROM sales WHERE pharmacy_id=? AND substr(created_at,1,10)=?',(ph,today)).fetchone()
-                recent=c.execute('SELECT id,total,created_at FROM sales WHERE pharmacy_id=? ORDER BY id DESC LIMIT 6',(ph,)).fetchall()
+                daily=c.execute('SELECT substr(created_at,1,10) day,SUM(total) amount,COUNT(*) orders FROM posted_sales WHERE pharmacy_id=? GROUP BY day ORDER BY day DESC LIMIT 7',(ph,)).fetchall()
+                revenue=c.execute('SELECT COALESCE(SUM(total),0),COUNT(*) FROM posted_sales WHERE pharmacy_id=? AND substr(created_at,1,10)=?',(ph,today)).fetchone()
+                recent=c.execute('SELECT id,total,created_at FROM posted_sales WHERE pharmacy_id=? ORDER BY id DESC LIMIT 6',(ph,)).fetchall()
                 audit_recent=c.execute('SELECT action,detail,created_at FROM audit WHERE pharmacy_id=? ORDER BY id DESC LIMIT 6',(ph,)).fetchall()
                 alerts=make_alerts(c,ph)
                 return {'metrics':{'products':len(products),'stock_units':sum(p['physical'] for p in products),'low_stock':low,'expiry_risks':expiry,'revenue_today':revenue[0],'orders_today':revenue[1]},
@@ -465,7 +492,7 @@ class Handler(BaseHTTPRequestHandler):
                 return {'products':[{**dict(p),'batches':grouped.get(p['id'],[]),'stock':sum(b['qty'] for b in grouped.get(p['id'],[])),
                                      'sellable':sum(b['qty'] for b in grouped.get(p['id'],[]) if b['expires']>=date.today().isoformat() and b['status']=='active')} for p in rows]}
             if path=='/api/customers':
-                return {'customers':[dict(x) for x in c.execute('SELECT customers.*, (SELECT COUNT(*) FROM sales WHERE sales.customer_id=customers.id AND sales.pharmacy_id=customers.pharmacy_id) AS purchases FROM customers WHERE pharmacy_id=? ORDER BY id DESC',(ph,))]}
+                return {'customers':[dict(x) for x in c.execute('SELECT customers.*, (SELECT COUNT(*) FROM posted_sales sales WHERE sales.customer_id=customers.id AND sales.pharmacy_id=customers.pharmacy_id) AS purchases FROM customers WHERE pharmacy_id=? ORDER BY id DESC',(ph,))]}
             customer_history=re.fullmatch(r'/api/customers/(\d+)/history',path)
             if customer_history:
                 cid=int(customer_history.group(1))
@@ -473,7 +500,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not person:raise ApiError(404,'Không tìm thấy khách hàng.')
                 history=c.execute('''SELECT s.id,s.total,s.created_at,s.prescription_code,
                     GROUP_CONCAT(COALESCE(sl.label,p.name) || ' × ' || sl.qty, '; ') AS items
-                    FROM sales s JOIN sale_lines sl ON sl.sale_id=s.id
+                    FROM posted_sales s JOIN sale_lines sl ON sl.sale_id=s.id
                     JOIN products p ON p.id=sl.product_id
                     WHERE s.customer_id=? AND s.pharmacy_id=? GROUP BY s.id ORDER BY s.id DESC LIMIT 50''',(cid,ph)).fetchall()
                 return {'history':[dict(x) for x in history]}
@@ -483,7 +510,7 @@ class Handler(BaseHTTPRequestHandler):
                 query=params.get('q',[''])[0].strip().casefold()
                 if len(query)>100:raise ValueError('Từ khóa quá dài.')
                 c.create_function('fold',1,search_key)
-                source=''' FROM sales s LEFT JOIN customers c ON s.customer_id=c.id
+                source=''' FROM posted_sales s LEFT JOIN customers c ON s.customer_id=c.id
                     LEFT JOIN users u ON s.verified_by=u.id WHERE s.pharmacy_id=?'''
                 args=[ph]
                 if query:
@@ -535,7 +562,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self.origin_ok():raise ApiError(403,'Nguồn yêu cầu không được chấp nhận.')
             path=urlsplit(self.path).path
             if path not in {'/api/register','/api/login','/api/logout','/api/password','/api/users','/api/products','/api/stock/import','/api/stock/adjust',
-                            '/api/users/status','/api/stock/hold','/api/sales','/api/customers','/api/recalls','/api/ocr','/api/copilot','/api/references','/api/products/edit'}:
+                            '/api/users/status','/api/finance/expense','/api/sales/void','/api/customers/edit','/api/stock/hold','/api/sales','/api/customers','/api/recalls','/api/ocr','/api/copilot','/api/references','/api/products/edit'}:
                 raise ApiError(404,'API không tồn tại.')
             data=self.json_body() if path!='/api/logout' else {}
             result,extra=self.post_api(path,data)
@@ -680,22 +707,31 @@ class Handler(BaseHTTPRequestHandler):
             lot=require_text(data.get('lot'),'Số lô',1,70)
             expires=iso_date(data.get('expires'))
             qty=number(data.get('qty'),'Số lượng nhập',1,1000000)
+            packs=qty
+            size=number(data.get('pack_size',1),'Số đơn vị mỗi kiện',1,100000)
+            qty=number(packs*size,'Tổng số lượng nhập',1,1000000)
             supplier=require_text(data.get('supplier',''),'Nhà cung cấp',0,150)
-            cost=number(data.get('cost',0),'Giá nhập',0,1000000000)
+            pack_cost=number(data.get('cost',0),'Giá nhập',0,1000000000)
+            cost=(2*pack_cost+size)//(2*size)
+            if pack_cost and not cost:raise ApiError(400,'Đơn giá quy đổi quá nhỏ.')
             with database() as c:
                 def work():
-                    if not c.execute('SELECT 1 FROM products WHERE id=? AND pharmacy_id=?',(pid,ph)).fetchone():raise ApiError(404,'Sản phẩm không có trong nhà thuốc.')
-                    previous=c.execute('SELECT * FROM batches WHERE pharmacy_id=? AND product_id=? AND lot=?',(ph,pid,lot)).fetchone()
+                    product=c.execute('SELECT unit FROM products WHERE id=? AND pharmacy_id=?',(pid,ph)).fetchone()
+                    if not product:raise ApiError(404,'Sản phẩm không có trong nhà thuốc.')
+                    if data.get('expected_unit',product['unit'])!=product['unit']:
+                        raise ApiError(409,'Đơn vị đã thay đổi. Kiểm tra lại quy cách nhập.')
+                    previous=c.execute('SELECT * FROM batches WHERE pharmacy_id=? AND product_id=? AND lot=? COLLATE NOCASE',(ph,pid,lot)).fetchone()
                     if previous:
                         if previous['expires']!=expires:raise ApiError(409,'Lô đã có nhưng hạn sử dụng không trùng khớp. Cần kiểm duyệt.')
-                        c.execute('UPDATE batches SET qty=qty+? WHERE id=?',(qty,previous['id']))
+                        avg=round((previous['cost']*previous['qty']+cost*qty)/(previous['qty']+qty)) if not previous['qty'] or (cost and previous['cost']) else 0
+                        c.execute('UPDATE batches SET qty=qty+?,cost=? WHERE id=?',(qty,avg,previous['id']))
                         bid=previous['id']
                     else:
-                        blocked=c.execute('SELECT 1 FROM recalls WHERE pharmacy_id=? AND lot=? AND (product_id IS NULL OR product_id=?)',(ph,lot,pid)).fetchone()
+                        blocked=c.execute('SELECT 1 FROM recalls WHERE pharmacy_id=? AND lot=? COLLATE NOCASE AND (product_id IS NULL OR product_id=?)',(ph,lot,pid)).fetchone()
                         bid=c.execute('INSERT INTO batches(pharmacy_id,product_id,lot,expires,qty,supplier,cost,status,received_at) VALUES(?,?,?,?,?,?,?,?,?)',
                             (ph,pid,lot,expires,qty,supplier,cost,'quarantine' if blocked else 'active',now())).lastrowid
-                    c.execute('INSERT INTO stock_moves(pharmacy_id,batch_id,change_qty,kind,reason,actor_id,created_at) VALUES(?,?,?,?,?,?,?)',
-                              (ph,bid,qty,'import','Nhập từ nhà cung cấp: '+supplier,uid,now()))
+                    c.execute('INSERT INTO stock_moves(pharmacy_id,batch_id,change_qty,kind,reason,actor_id,created_at,supplier,purchase_price,pack_size,pack_cost) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                              (ph,bid,qty,'import',f'{packs} × {size} · {pack_cost} đ/gói · NCC: '+supplier,uid,now(),supplier,cost,size,pack_cost))
                     audit(c,ph,uid,'stock.import',{'product_id':pid,'batch_id':bid,'qty':qty,'lot':lot})
                     return bid
                 bid=self.transaction(c,work)
@@ -726,13 +762,41 @@ class Handler(BaseHTTPRequestHandler):
                 def work():
                     row=c.execute('SELECT b.*,p.name FROM batches b JOIN products p ON b.product_id=p.id WHERE b.id=? AND b.pharmacy_id=?',(bid,ph)).fetchone()
                     if not row:raise ApiError(404,'Không tìm thấy lô thuốc.')
-                    if not hold and c.execute('SELECT 1 FROM recalls WHERE pharmacy_id=? AND lot=? AND (product_id IS NULL OR product_id=?)',(ph,row['lot'],row['product_id'])).fetchone():
+                    if not hold and c.execute('SELECT 1 FROM recalls WHERE pharmacy_id=? AND lot=? COLLATE NOCASE AND (product_id IS NULL OR product_id=?)',(ph,row['lot'],row['product_id'])).fetchone():
                         raise ApiError(409,'Lô đã được đánh dấu theo thông báo thu hồi. Không thể bỏ khóa khi cảnh báo còn hiệu lực.')
                     c.execute('UPDATE batches SET status=? WHERE id=?',('quarantine' if hold else 'active',bid))
                     audit(c,ph,uid,'stock.hold' if hold else 'stock.release',{'batch_id':bid,'reason':reason})
                 self.transaction(c,work)
             return {'ok':True},None
+        if path in ('/api/sales/void','/api/finance/expense'):
+            self.require(admin=True)
+            reason=require_text(data.get('reason'),'Nội dung',4,200)
+            with database() as c:
+                def work():
+                    if path=='/api/finance/expense':
+                        amount=number(data.get('amount'),'Số tiền',1,1000000000)
+                        c.execute('INSERT INTO expenses(pharmacy_id,actor,label,amount,created_at) VALUES(?,?,?,?,?)',(ph,uid,reason,amount,now()))
+                        audit(c,ph,uid,'expense.create',{'amount':amount,'label':reason})
+                        return
+                    sid=number(data.get('id'),'Đơn bán',1)
+                    if data.get('not_delivered') is not True:raise ApiError(400,'Chỉ hủy đơn chưa giao hàng.')
+                    changed=c.execute('UPDATE sales SET void_reason=?,void_at=? WHERE pharmacy_id=? AND id=? AND void_reason IS NULL',(reason,now(),ph,sid))
+                    if not changed.rowcount:raise ApiError(409,'Không tìm thấy đơn hoặc đơn đã hủy.')
+                    for line in c.execute('SELECT * FROM sale_lines WHERE sale_id=?',(sid,)):
+                        b=c.execute('SELECT * FROM batches WHERE pharmacy_id=? AND id=?',(ph,line['batch_id'])).fetchone()
+                        q=line['qty']
+                        cost=line['cost_at_sale'] or 0
+                        avg=round((cost*q+b['cost']*b['qty'])/(q+b['qty'])) if cost and (not b['qty'] or b['cost']) else 0
+                        c.execute('UPDATE batches SET qty=qty+?,cost=? WHERE id=?',(q,avg,b['id']))
+                        c.execute('INSERT INTO stock_moves(pharmacy_id,batch_id,change_qty,kind,reason,actor_id,created_at) VALUES(?,?,?,?,?,?,?)',
+                                  (ph,b['id'],q,'void',f'Hủy #{sid}: '+reason,uid,now()))
+                    audit(c,ph,uid,'sale.void',{'id':sid,'reason':reason})
+                self.transaction(c,work)
+            return {'ok':True},None
         if path=='/api/sales':
+            payment=data.get('payment','unknown')
+            if payment not in ('unknown','cash','transfer','card'):raise ApiError(400,'Phương thức không hợp lệ.')
+            cash=number(data['cash'],'Khách đưa',0,9007199254740991) if payment=='cash' and data.get('cash') is not None else None
             items=data.get('items')
             if not isinstance(items,list) or not 1<=len(items)<=50:raise ApiError(400,'Đơn bán cần 1–50 sản phẩm.')
             if data.get('pharmacist_verified') is not True:raise ApiError(400,'Dược sĩ cần xác nhận đã kiểm tra đơn hàng.')
@@ -752,15 +816,16 @@ class Handler(BaseHTTPRequestHandler):
                     expected[pid]=number(item['expected_price'],'Giá bán',0,1000000000)
                 consolidated[pid]=consolidated.get(pid,0)+qty
             request_hash=hashlib.sha256(json.dumps({
-                'items':sorted(consolidated.items()),'customer_id':cid,
+                'payment':payment,'cash':cash,'items':sorted(consolidated.items()),'customer_id':cid,
                 'pharmacist_verified':True,'rx_verified':data.get('rx_verified') is True,
                 'prescription_code':code
             },sort_keys=True,ensure_ascii=False).encode('utf-8')).hexdigest()
             with database() as c:
                 def work():
                     if request_key:
-                        existing=c.execute('SELECT id,total,request_hash FROM sales WHERE pharmacy_id=? AND request_key=?',(ph,request_key)).fetchone()
+                        existing=c.execute('SELECT id,total,request_hash,void_reason FROM sales WHERE pharmacy_id=? AND request_key=?',(ph,request_key)).fetchone()
                         if existing:
+                            if existing['void_reason']:raise ApiError(409,'Đơn đã hủy.')
                             if existing['request_hash']!=request_hash:
                                 raise ApiError(409,'Mã yêu cầu đã dùng cho đơn khác. Vui lòng tạo yêu cầu mới.')
                             return existing['id'],existing['total'],True
@@ -778,22 +843,26 @@ class Handler(BaseHTTPRequestHandler):
                         rem=qty
                         for b in eligible:
                             take=min(b['qty'],rem)
-                            if take:plans.append((pid,b['id'],take,p['price'],p['name'],p['unit']));rem-=take
+                            if take:plans.append((pid,b['id'],take,p['price'],p['name'],p['unit'],b['cost'] or None));rem-=take
                             if rem==0:break
                         if rem:raise ApiError(409,f'{p["name"]} chỉ còn {qty-rem} đơn vị đủ điều kiện bán.')
                         total+=qty*p['price']
+                    if cash is not None and cash<total:raise ApiError(400,'Số tiền khách đưa chưa đủ.')
                     sid=c.execute('INSERT INTO sales(pharmacy_id,customer_id,total,created_at,verified_by,prescription_code,request_key,request_hash) VALUES(?,?,?,?,?,?,?,?)',
                                   (ph,cid,total,now(),uid,code,request_key,request_hash)).lastrowid
-                    for pid,bid,qty,price,label,unit in plans:
+                    c.execute('UPDATE sales SET payment=?,cash=? WHERE id=?',(payment,cash,sid))
+                    for pid,bid,qty,price,label,unit,cost in plans:
                         c.execute('UPDATE batches SET qty=qty-? WHERE id=?',(qty,bid))
-                        c.execute('INSERT INTO sale_lines(sale_id,product_id,batch_id,qty,unit_price,label,unit) VALUES(?,?,?,?,?,?,?)',(sid,pid,bid,qty,price,label,unit))
+                        c.execute('INSERT INTO sale_lines(sale_id,product_id,batch_id,qty,unit_price,label,unit,cost_at_sale) VALUES(?,?,?,?,?,?,?,?)',(sid,pid,bid,qty,price,label,unit,cost))
                         c.execute('INSERT INTO stock_moves(pharmacy_id,batch_id,change_qty,kind,reason,actor_id,created_at) VALUES(?,?,?,?,?,?,?)',
                                   (ph,bid,-qty,'sale',f'Đơn bán #{sid}',uid,now()))
                     audit(c,ph,uid,'sale.create',{'sale_id':sid,'total':total,'items':consolidated})
                     return sid,total,False
                 sid,total,replayed=self.transaction(c,work)
             return {'ok':True,'id':sid,'total':total,'replayed':replayed},None
-        if path=='/api/customers':
+        if path in ('/api/customers','/api/customers/edit'):
+            edit=path.endswith('/edit')
+            if edit:self.require(admin=True)
             name=require_text(data.get('name'),'Tên khách hàng',2,100)
             phone=require_text(data.get('phone',''),'Số điện thoại',0,30)
             consent=data.get('consent') is True
@@ -804,6 +873,19 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400,'Cần có sự đồng ý của khách hàng trước khi lưu thông tin sức khỏe.')
             with database() as c:
                 def work():
+                    def digits(value):
+                        return re.sub(r'^84(?=\d{9}$)','0',re.sub(r'\D','',value))
+                    target=number(data.get('id'),'Khách hàng',1) if edit else 0
+                    c.create_function('digits',1,digits)
+                    if phone and not digits(phone):raise ApiError(400,'Số điện thoại không hợp lệ.')
+                    if phone and c.execute('SELECT 1 FROM customers WHERE pharmacy_id=? AND id!=? AND digits(phone)=?',(ph,target,digits(phone))).fetchone():
+                        raise ApiError(409,'Số điện thoại đã có hồ sơ tại nhà thuốc.')
+                    if edit:
+                        changed=c.execute('UPDATE customers SET name=?,phone=?,consent=?,consent_at=CASE WHEN ? THEN COALESCE(consent_at,?) ELSE NULL END,allergies=?,reported_meds=?,care_notes=? WHERE id=? AND pharmacy_id=?',
+                                          (name,phone,int(consent),int(consent),now(),allergies,meds,notes,target,ph))
+                        if not changed.rowcount:raise ApiError(404,'Không tìm thấy hồ sơ.')
+                        audit(c,ph,uid,'customer.edit',{'customer_id':target,'consent':consent})
+                        return target
                     cid=c.execute('INSERT INTO customers(pharmacy_id,name,phone,consent,consent_at,allergies,reported_meds,care_notes,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
                                 (ph,name,phone,int(consent),now() if consent else None,allergies,meds,notes,now())).lastrowid
                     audit(c,ph,uid,'customer.create',{'customer_id':cid,'consent':consent})
@@ -823,7 +905,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ApiError(404,'Sản phẩm không thuộc nhà thuốc.')
                     rid=c.execute('INSERT INTO recalls(pharmacy_id,product_id,lot,reason,source,created_at) VALUES(?,?,?,?,?,?)',
                                 (ph,pid,lot,reason,source,now())).lastrowid
-                    cursor=c.execute('UPDATE batches SET status="quarantine" WHERE pharmacy_id=? AND lot=?'+(' AND product_id=?' if pid else ''),
+                    cursor=c.execute('UPDATE batches SET status="quarantine" WHERE pharmacy_id=? AND lot=? COLLATE NOCASE'+(' AND product_id=?' if pid else ''),
                                      (ph,lot,pid) if pid else (ph,lot))
                     audit(c,ph,uid,'recall.manual',{'recall_id':rid,'lot':lot,'matched':cursor.rowcount})
                     return rid,cursor.rowcount
@@ -845,6 +927,12 @@ class Handler(BaseHTTPRequestHandler):
             result={'sources':[],'matches':[],'mode':'ai' if task else 'local',
                     'notice':'AI tạm thời chưa khả dụng.' if fallback else '','message':'','answer':''}
             with database() as c:
+                if not task:
+                    query=search_key(question).strip(' !?.')
+                    if query in ('hello','hi','chao','chao ban','xin chao'):
+                        result['answer']='Xin chào! Bạn có thể hỏi về tồn kho, hạn dùng, doanh thu hoặc tìm tài liệu.'
+                        return result,None
+                    task=copilot.local_plan(query)
                 if task and task['intent'] not in ('lookup','references'):
                     result['answer']=copilot.summary(c,ph,task,search_key)
                     return result,None
@@ -933,16 +1021,16 @@ def analytics(c,ph,params):
     key=(ph,start,end+'T23:59:59.999999')
     c.execute('BEGIN')
     days=c.execute("""SELECT substr(created_at,1,10) day,COUNT(*) orders,SUM(total) amount
-        FROM sales WHERE pharmacy_id=? AND created_at BETWEEN ? AND ?
+        FROM posted_sales WHERE pharmacy_id=? AND created_at BETWEEN ? AND ?
         GROUP BY day ORDER BY day DESC""",key).fetchall()
     products=c.execute("""SELECT p.id,p.name,p.unit,SUM(l.qty) qty,
         SUM(l.qty*l.unit_price) amount,COUNT(DISTINCT l.sale_id) orders
-        FROM sales s JOIN sale_lines l ON s.id=l.sale_id JOIN products p ON p.id=l.product_id
+        FROM posted_sales s JOIN sale_lines l ON s.id=l.sale_id JOIN products p ON p.id=l.product_id
         WHERE s.pharmacy_id=? AND s.created_at BETWEEN ? AND ?
         GROUP BY p.id ORDER BY amount DESC,p.id""",key).fetchall()
     length=(date.fromisoformat(end)-date.fromisoformat(start)).days+1
     before=date.fromisoformat(start)
-    previous=c.execute("""SELECT COALESCE(SUM(total),0) FROM sales
+    previous=c.execute("""SELECT COALESCE(SUM(total),0) FROM posted_sales
         WHERE pharmacy_id=? AND created_at>=? AND created_at<?""",
         (ph,(before-timedelta(days=length)).isoformat(),start)).fetchone()[0]
     return dict(start=start,end=end,days=list(map(dict,days)),products=list(map(dict,products)),
@@ -953,7 +1041,7 @@ def movements(c,ph,params):
     start,end=report_dates(params)
     kind=params.get('kind',[''])[0]
     q=search_key(params.get('q',[''])[0].strip())
-    if kind not in ('','sale','adjust','import','initial') or len(q)>100:
+    if kind not in ('','sale','adjust','import','initial','void') or len(q)>100:
         raise ValueError('Bộ lọc nhập xuất không hợp lệ.')
     c.create_function('fold',1,search_key)
     page=number(params.get('page',['1'])[0],'Trang',1)
@@ -971,14 +1059,14 @@ def movements(c,ph,params):
     count=c.execute('SELECT COUNT(*)'+source,args).fetchone()[0]
     pages=max(1,(count+39)//40)
     page=min(page,pages)
-    rows=c.execute("""SELECT m.created_at,p.name,p.unit,b.lot,m.change_qty,m.kind,m.reason,u.full_name actor"""+
+    rows=c.execute("""SELECT m.created_at,m.purchase_price,m.supplier,p.name,p.unit,b.lot,m.change_qty,m.kind,m.reason,u.full_name actor"""+
                    source+' ORDER BY m.id DESC LIMIT 40 OFFSET ?',args+[(page-1)*40])
     return dict(start=start,end=end,count=count,page=page,pages=pages,rows=list(map(dict,rows)))
 
 
 def receipt(c,ph,sid):
-    order=c.execute("""SELECT s.id,s.created_at,s.total,s.prescription_code,u.full_name operator,
-        cu.name customer_name FROM sales s JOIN users u ON u.id=s.verified_by
+    order=c.execute("""SELECT s.id,s.created_at,s.total,s.payment,s.cash,s.prescription_code,u.full_name operator,
+        cu.name customer_name FROM posted_sales s JOIN users u ON u.id=s.verified_by
         LEFT JOIN customers cu ON s.customer_id=cu.id WHERE s.pharmacy_id=? AND s.id=?""",(ph,sid)).fetchone()
     if not order:raise ApiError(404,'Không tìm thấy đơn bán.')
     lines=c.execute("""SELECT COALESCE(l.label,p.name) product_name,l.qty,l.unit_price,
@@ -1017,7 +1105,7 @@ def make_alerts(c,ph):
 def forecast(c,ph,lead,horizon):
     products=stock_summary(c,ph)
     totals=dict(c.execute('''SELECT sl.product_id,SUM(sl.qty)
-        FROM sales s JOIN sale_lines sl ON sl.sale_id=s.id
+        FROM posted_sales s JOIN sale_lines sl ON sl.sale_id=s.id
         WHERE s.pharmacy_id=? AND s.created_at>=? GROUP BY sl.product_id''',
         (ph,(date.today()-timedelta(days=29)).isoformat())))
     rows=[]
@@ -1026,12 +1114,12 @@ def forecast(c,ph,lead,horizon):
         # 30-day average is intentionally a transparent baseline, not a trained AI model.
         avg=total/30
         demand=round(avg*horizon,1)
-        target=round(avg*(lead+horizon)*1.2)
+        target=max(p['reorder_point'],round(avg*(lead+horizon)*1.2))
         suggested=max(0,target-p['stock'])
         rows.append({'product_id':p['id'],'name':p['name'],'stock':p['stock'],'sold_30d':total,
                      'avg_daily':round(avg,2),'demand':demand,'suggested':suggested,
                      'confidence':'Dữ liệu hạn chế' if total<8 else 'Tham khảo',
-                     'method':'Bình quân 30 ngày + tồn kho an toàn 20%'})
+                     'method':'Bình quân 30 ngày + 20%, tối thiểu bằng ngưỡng tồn'})
     return {'rows':rows,'lead':lead,'days':horizon,'disclaimer':'Ước tính thống kê từ doanh số thực trong hệ thống. Chưa tính mùa vụ, dịch tễ, xu hướng bên ngoài hoặc mô hình AI đã huấn luyện. Cần được người phụ trách duyệt.'}
 
 

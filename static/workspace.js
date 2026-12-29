@@ -50,6 +50,7 @@ function pageMount(html){$('#workspaceContent').innerHTML=html+`<p class="worksp
 function changePage(p,updateHistory=true){
   if(!Object.hasOwn(names,p))return;
   if($('#overlay'))closeModal();
+  if(S.page==='sales')rememberCart();
   if(updateHistory&&S.page!==p)history.pushState({view:p},'',location.pathname+'?view='+encodeURIComponent(p));
   S.renderVersion++;
   S.page=p;document.title=names[p]+' | PharmaVision AI';S.search='';S.cart=S.cart||new Map();
@@ -108,11 +109,24 @@ for(const field of form.elements){
   if(field.name && product[field.name]!=null)field.value=field.name==='requires_rx'?String(Boolean(product.requires_rx)):product[field.name];
 }
 form.onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.target));const [name,...strength]=$('#productLabel').value.split('\n');data.name=name.trim();data.strength=strength.join('\n').trim();if(product.id)data.id=product.id;data.requires_rx=data.requires_rx==='true';data.price=parseCash(data.price);data.reorder_point=Number(data.reorder_point);await runSave(product.id?'/api/products/edit':'/api/products',data,()=>inventory())}})}
-function importModal(init={}){if(!S.products.length)return notify('Vui lòng thêm sản phẩm trước khi nhập kho.',true);showModal('Nhập lô thuốc',`<p>Ghi nhận nguồn cung và hạn dùng. Cùng số lô phải có cùng ngày hết hạn.</p><form id="stockForm"><label>Sản phẩm</label><select class="ws-select" name="product_id" id="stockProduct" required>${init.ocr?'<option value="">Chọn đúng sản phẩm</option>':''}${productOptions(init.product_id)}</select><div class="ws-form-columns"><div><label>Số lô *</label><input class="ws-input" name="lot" value="${esc(init.lot||'')}" required maxlength="70" placeholder="LOT-2027-01"></div><div><label>Hạn sử dụng *</label><input class="ws-input" name="expires" type="date" value="${esc(init.expires||'')}" required></div><div><label>Số lượng nhập *</label><input class="ws-input" name="qty" type="number" value="${init.ocr?'':init.qty||10}" min="1" required></div><div><label>Giá nhập / đơn vị (VND)</label><input class="ws-input" name="cost" type="text" inputmode="numeric" data-vnd value="0"></div></div><label>Nhà cung cấp</label><input class="ws-input" name="supplier" value="${esc(init.supplier||'')}" placeholder="Tên nhà phân phối"><div class="ws-banner warn">Không tự động nhập từ OCR. Bạn phải xác nhận thông tin trên nhãn và hóa đơn trước khi lưu.</div><div class="modal-actions"><button type="button" class="ws-btn soft" id="cancelForm">Hủy</button><button class="ws-btn">Xác nhận nhập lô</button></div></form>`,()=>{$('#cancelForm').onclick=closeModal;$('#stockForm').onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.target));data.cost=parseCash(data.cost)??0;for(const key of ['product_id','qty'])data[key]=Number(data[key]);await runSave('/api/stock/import',data,()=>inventory())}})}
+function importModal(init={}){if(!S.products.length)return notify('Vui lòng thêm sản phẩm trước khi nhập kho.',true);showModal('Nhập lô thuốc',`<p>Ghi nhận nguồn cung và hạn dùng. Cùng số lô phải có cùng ngày hết hạn.</p><form id="stockForm"><label>Sản phẩm</label><select class="ws-select" name="product_id" id="stockProduct" required>${init.ocr?'<option value="">Chọn đúng sản phẩm</option>':''}${productOptions(init.product_id)}</select><div class="ws-form-columns"><div><label>Số lô *</label><input class="ws-input" name="lot" value="${esc(init.lot||'')}" required maxlength="70" placeholder="LOT-2027-01"></div><div><label>Hạn sử dụng *</label><input class="ws-input" name="expires" type="date" value="${esc(init.expires||'')}" required></div><div><label>Số gói nhập *</label><input class="ws-input" name="qty" type="number" value="${init.ocr?'':init.qty||10}" min="1" required></div><div><label>Giá nhập / gói (₫)</label><input class="ws-input" name="cost" type="text" inputmode="numeric" data-vnd value="0"></div></div><label for="packSize">Số đơn vị bán trong mỗi gói (nhập lẻ để 1)</label>
+<input class="ws-input" id="packSize" name="pack_size" type="number" min="1" max="100000" value="1" required>
+<p id="packSummary" aria-live="polite"></p><label>Nhà cung cấp</label><input class="ws-input" name="supplier" value="${esc(init.supplier||'')}" placeholder="Tên nhà phân phối"><div class="ws-banner warn">Không tự động nhập từ OCR. Bạn phải xác nhận thông tin trên nhãn và hóa đơn trước khi lưu.</div><div class="modal-actions"><button type="button" class="ws-btn soft" id="cancelForm">Hủy</button><button class="ws-btn">Xác nhận nhập lô</button></div></form>`,()=>{$('#cancelForm').onclick=closeModal;const stockForm=$('#stockForm');
+const selected=()=>S.products.find(p=>p.id===Number($('#stockProduct').value));
+function previewPack(){
+ const product=selected(),qty=Number(stockForm.elements.qty.value),size=Number($('#packSize').value);
+ const price=parseCash(stockForm.elements.cost.value);
+ $('#packSummary').textContent=product&&size>0&&qty>0?
+   'Nhập '+qty*size+' '+product.unit+' · '+(price?'Tổng '+money(qty*price)+' · khoảng '+money(Math.round(price/size))+'/'+product.unit:'Chưa có giá nhập'):'Chọn sản phẩm và nhập quy cách.';
+}
+stockForm.oninput=previewPack;
+$('#stockProduct').onchange=()=>{$('#packSize').value=1;stockForm.elements.cost.value='0';previewPack()};
+previewPack();
+stockForm.onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.target));data.expected_unit=selected().unit;data.cost=parseCash(data.cost)??0;for(const key of ['product_id','qty'])data[key]=Number(data[key]);await runSave('/api/stock/import',data,()=>inventory())}})}
 function productDetail(id){const p=S.products.find(x=>x.id===id);if(!p)return;showModal('Chi tiết sản phẩm',`<div><b style="font-size:16px">${esc(p.name)} ${esc(p.strength)}</b><p>${esc(p.active)} · ${esc(p.form)} · ${p.requires_rx?'Rx: Kê đơn':'Không kê đơn'} · ${money(p.price)}</p><div class="ws-banner">Tổng tồn: <b>${p.stock} ${esc(p.unit)}</b>. Có thể bán: <b>${p.sellable} ${esc(p.unit)}</b>. Mã vạch: ${esc(p.barcode||'Chưa lưu')}</div></div><p>Mã sản phẩm: ${esc(p.sku||"Chưa nhập")}</p><p style="white-space:pre-line"><b>Liều dùng khuyến nghị</b><br>${esc(p.dosage||"Chưa nhập")}</p><p style="white-space:pre-line"><b>Tác dụng phụ</b><br>${esc(p.side_effects||"Chưa nhập")}</p>${isAdmin()?'<button class="ws-btn soft" id="editProduct">Chỉnh sửa thông tin thuốc</button>':''}<h3 class="ws-section-title">Các lô thuốc</h3><div class="ws-batch-list">${p.batches.map(b=>`<div class="ws-batch"><div><b>${esc(b.lot)} ${badge(b.status)}</b><small>HSD ${dateText(b.expires)} · ${esc(b.supplier||'Chưa có NCC')} · ${b.qty} ${esc(p.unit)}</small></div>${isAdmin()?`<div class="ws-action-row"><button class="ws-small-button" data-adjust="${b.id}">± Kiểm kê</button><button class="ws-small-button ${b.status==='active'?'red':''}" data-hold="${b.id}" data-held="${b.status==='quarantine'}">${b.status==='active'?'Cách ly':'Bỏ cách ly'}</button></div>`:''}</div>`).join('')||zeroState('Chưa nhập lô','Thêm lô từ chức năng nhập kho.')}</div><div class="modal-actions"><button class="ws-btn soft" id="detailClose">Đóng</button><button class="ws-btn" id="detailImport">＋ Nhập thêm lô</button></div>`,()=>{if($('#editProduct'))$('#editProduct').onclick=()=>newProductModal(p);$('#detailClose').onclick=closeModal;$('#detailImport').onclick=()=>importModal({product_id:p.id});$$('[data-adjust]').forEach(b=>b.onclick=()=>adjustModal(Number(b.dataset.adjust)));$$('[data-hold]').forEach(b=>b.onclick=()=>holdModal(Number(b.dataset.hold),b.dataset.held!=='true'))})}
 function adjustModal(batchId){showModal('Kiểm kê và điều chỉnh',`<p>Điều chỉnh lượng tồn có nhật ký và yêu cầu quyền quản trị viên.</p><form id="adjustForm"><label>Chênh lệch (dương: cộng, âm: trừ)</label><input class="ws-input" type="number" name="delta" value="-1" required><label>Lý do điều chỉnh *</label><textarea class="ws-textarea" name="reason" required minlength="5" placeholder="Kiểm kê thực tế, hư hỏng, thiếu hụt...">Kiểm kê và đối soát thực tế</textarea><div class="modal-actions"><button class="ws-btn soft" type="button" id="cancelForm">Hủy</button><button class="ws-btn">Lưu kiểm kê</button></div></form>`,()=>{$('#cancelForm').onclick=closeModal;$('#adjustForm').onsubmit=ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));runSave('/api/stock/adjust',{batch_id:batchId,delta:Number(d.delta),reason:d.reason},()=>inventory())}})}
 function holdModal(batchId,hold){showModal(hold?'Cách ly lô thuốc':'Bỏ cách ly',`<p>Hệ thống ${hold?'sẽ chặn xuất bán lô này':'cho phép bán lại nếu không có cảnh báo thu hồi'}.</p><form id="holdForm"><label>Lý do thao tác</label><textarea class="ws-textarea" name="reason" required minlength="4" placeholder="Lý do cách ly/giải tỏa"></textarea><div class="modal-actions"><button class="ws-btn soft" type="button" id="cancelForm">Hủy</button><button class="ws-btn ${hold?'danger':''}">${hold?'Xác nhận cách ly':'Xác nhận giải tỏa'}</button></div></form>`,()=>{$('#cancelForm').onclick=closeModal;$('#holdForm').onsubmit=ev=>{ev.preventDefault();runSave('/api/stock/hold',{batch_id:batchId,hold,reason:new FormData(ev.target).get('reason')},()=>inventory())}})}
-async function runSave(url,data,after){const btn=$('.ws-modal button[type=submit]')||$('.ws-modal form button:last-child');if(btn)btn.disabled=true;try{await api(url,'POST',data);closeModal();notify('Đã lưu thành công.');await after()}catch(err){notify(err.message,true)}finally{if(btn&&document.contains(btn))btn.disabled=false}}
+async function runSave(url,data,after){const btn=$('.ws-modal button[type=submit]')||$('.ws-modal form button:last-child');if(btn)btn.disabled=true;try{const res=await api(url,'POST',data);closeModal();notify(res.matched===0?'Đã lưu cảnh báo nhưng chưa tìm thấy lô trùng mã.':'Đã lưu thành công.',res.matched===0);await after()}catch(err){notify(err.message,true)}finally{if(btn&&document.contains(btn))btn.disabled=false}}
 async function prepareLabel(file){
   if(!file || !['image/jpeg','image/png','image/webp'].includes(file.type))throw Error('Chọn ảnh JPEG, PNG hoặc WebP.');
   if(file.size>24*1024*1024)throw Error('Ảnh vượt 24 MB. Hãy cắt sát nhãn trước khi chọn.');
@@ -134,11 +148,14 @@ async function prepareLabel(file){
     throw Error('Không thể thu nhỏ ảnh. Hãy cắt sát phần nhãn.');
   }finally{URL.revokeObjectURL(url)}
 }
+let labelQueue=[];
 function ocrModal(){
   showModal('Đọc nhãn thuốc từ ảnh',`
     <p id="ocrStatus" role="status">Đang kiểm tra máy chủ OCR…</p>
-    <label for="ocrFile">JPEG, PNG, WebP · tối đa 24 MB, tự thu nhỏ trước khi gửi</label>
-    <input class="ws-input" id="ocrFile" type="file" accept="image/png,image/jpeg,image/webp">
+    <label for="ocrFile">Tối đa 6 ảnh JPEG, PNG, WebP · mỗi ảnh một nhãn, tối đa 24 MB, tự thu nhỏ trước khi gửi</label>
+    <input class="ws-input" id="ocrFile" multiple type="file" accept="image/png,image/jpeg,image/webp">
+    <select class="ws-select" aria-label="Kết quả từng ảnh" id="labels" hidden></select>
+    <button class="ws-small-button" id="clearLabels" hidden>Xóa danh sách ảnh</button>
     <img id="ocrPreview" hidden alt="Nhãn gốc để đối chiếu" style="width:100%;max-height:220px;object-fit:contain">
     <div class="modal-actions"><button class="ws-btn" id="ocrRun" disabled>Nhận diện văn bản</button></div>
     <div id="ocrResult" class="ws-ocr-box" role="status">Chọn ảnh rõ chữ, mỗi lần một nhãn.</div>
@@ -148,29 +165,57 @@ function ocrModal(){
     const file=$('#ocrFile'),run=$('#ocrRun'),product=$('#ocrToProduct'),stock=$('#ocrToStock'),
           result=$('#ocrResult'),preview=$('#ocrPreview'),status=$('#ocrStatus');
     let extracted=null,ready=false,version=0;
+    const list=$('#labels'),clear=$('#clearLabels');
+    function display(){
+      const entry=labelQueue[list.selectedIndex];
+      extracted=entry?.data;
+      product.disabled=!extracted;stock.disabled=!extracted||!S.products.length;
+      preview.hidden=!entry?.src;
+      if(entry?.src)preview.src=entry.src;
+      else preview.removeAttribute('src');
+      result.textContent=extracted?[
+        'Số lô: '+(extracted.lot_candidates.join(', ')||'Cần nhập tay'),
+        'Hạn dùng: '+(extracted.date_candidates.join(', ')||'Cần nhập tay'),extracted.text
+      ].join('\n'):entry?.error||'Chọn ảnh để nhận diện.';
+    }
+    function rebuild(){
+      list.replaceChildren(...labelQueue.map((x,i)=>new Option((i+1)+'. '+x.name+(x.error?' · Lỗi':''),i)));
+      list.hidden=clear.hidden=!labelQueue.length;
+      display();
+    }
+    list.onchange=display;
+    rebuild();
+    clear.onclick=()=>{labelQueue=[];file.value='';run.disabled=true;rebuild()};
     file.onchange=()=>{
-      ++version;extracted=null;preview.hidden=true;preview.removeAttribute('src');
-      product.disabled=stock.disabled=true;
-      run.disabled=!ready||!file.files.length;
-      result.textContent='Chọn Nhận diện văn bản để đọc ảnh mới.';
+      ++version;
+      run.disabled=!ready||!file.files.length||file.files.length>6;
+      if(file.files.length>6){file.value='';return notify('Mỗi lần chọn tối đa 6 ảnh.',true)}
+      if(file.files.length){
+        labelQueue=[];rebuild();
+        result.textContent='Đã chọn '+file.files.length+' ảnh. Bấm nhận diện để đọc lần lượt.';
+      }
     };
     run.onclick=async()=>{
       const request=++version;
-      extracted=null;run.disabled=product.disabled=stock.disabled=true;
-      result.textContent='Đang chuẩn bị ảnh…';
-      try{
-        const image_data=await prepareLabel(file.files[0]);
+      const files=Array.from(file.files);
+      labelQueue=[];rebuild();
+      file.disabled=run.disabled=true;
+      for(const [i,f] of files.entries()){
+        if(!run.isConnected)return;
+        result.textContent='Đang đọc ảnh '+(i+1)+' / '+files.length;
+        const entry={name:f.name};
+        try{
+          entry.src=await prepareLabel(f);
+          if(request!==version||!run.isConnected)return;
+          const data=await api('/api/ocr','POST',{image_data:entry.src});
+          if(!data.text?.trim())throw Error('Không đọc được chữ. Vui lòng chụp lại.');
+          entry.data=data;
+        }catch(e){entry.error=e.message}
         if(request!==version||!run.isConnected)return;
-        preview.src=image_data;preview.hidden=false;result.textContent='Đang đọc nhãn…';
-        const data=await api('/api/ocr','POST',{image_data});
-        if(request!==version||!run.isConnected)return;
-        if(!data.text?.trim())throw Error('Không đọc được chữ. Vui lòng chụp lại.');
-        extracted=data;product.disabled=false;stock.disabled=!S.products.length;
-        result.textContent=['Số lô: '+(data.lot_candidates.join(', ')||'Cần nhập tay'),
-          'Hạn dùng: '+(data.date_candidates.join(', ')||'Cần nhập tay'),
-          !S.products.length?'Hãy tạo sản phẩm trước khi nhập lô.':'',data.text].join('\n');
-      }catch(e){if(request===version)result.textContent=e.message}
-      finally{if(request===version)run.disabled=false}
+        labelQueue.push(entry);
+      }
+      file.disabled=run.disabled=false;
+      rebuild();
     };
     product.onclick=()=>newProductModal({name:extracted.text.trim().split(/\r?\n/)[0].slice(0,120),barcode:extracted.text.match(/\b\d{8}(?:\d{4,6})?\b/)?.[0]||''});
     stock.onclick=()=>{
@@ -229,13 +274,40 @@ function scannerModal(){
   input.focus();
  });
 }
-async function salesPage(){const viewVersion=S.renderVersion;await Promise.all([refreshProducts(),refreshCustomers()]);if(viewVersion!==S.renderVersion)return;salesRender()}
-function salesRender(){const products=S.products;const orderItems=[...S.cart.entries()].map(([id,qty])=>({p:S.products.find(p=>p.id===id),qty})).filter(x=>x.p);pageMount(`${buttons('Bán thuốc tại quầy','Ghi nhận giao dịch, đối chiếu tồn kho và xác nhận trách nhiệm chuyên môn.',`<button class="ws-btn soft" id="scanSale">▦ Tra cứu barcode</button>`)}<div class="ws-sale-grid"><section><div class="ws-filterbar"><input id="saleSearch" class="ws-input" type="search" autocomplete="off" aria-label="Tìm kiếm thuốc để bán" placeholder="Tìm theo tên thuốc, hoạt chất, mã vạch..."></div><div class="pv-sale-result" id="saleResultInfo" role="status" aria-live="polite"></div><div class="ws-product-grid">${products.map(p=>`<article class="ws-card sale-product" data-search="${esc(normalizeSearch(p.name+" "+p.active+" "+p.strength+" "+p.barcode+" "+p.sku))}"><div style="display:flex;justify-content:space-between;gap:8px"><b style="white-space:pre-line">${esc(p.name)}
-${esc(p.strength)}</b>${p.requires_rx?'<span class="pill orange">Rx</span>':''}</div><small>${esc(p.active)} · Có thể bán: ${p.sellable} ${esc(p.unit)}</small><div style="display:flex;justify-content:space-between;align-items:center"><b>${money(p.price)}</b><button class="ws-btn" data-add="${p.id}" ${!p.sellable?'disabled':''}>＋ Thêm</button></div></article>`).join('')||zeroState('Chưa có thuốc','Thêm sản phẩm trong Quản lý kho để bắt đầu bán hàng.')}</div><div id="saleNoResults" class="pv-sale-no-results" hidden>Không có sản phẩm phù hợp. Thử tìm bằng tên thuốc, hoạt chất hoặc mã vạch.</div></section><aside class="ws-card sale-cart"><h2 class="ws-section-title">Đơn bán mới <span class="pill green">Tại quầy</span></h2><label style="display:block;font-size:10px;margin:10px 0">Khách hàng (không bắt buộc)</label><select class="ws-select" id="saleCustomer" style="width:100%"><option value="">Khách lẻ</option>${S.customers.map(c=>`<option value="${c.id}">${esc(c.name)} · ${esc(c.phone||"Chưa có SĐT")}${c.purchases>=2?" · Khách thường xuyên":""}</option>`).join('')}</select><label>Số điện thoại khách<input class="ws-input" id="customerPhone" type="tel" placeholder="Nhập để tìm hồ sơ"></label><button type="button" class="ws-small-button" id="lookupPhone">Tìm khách</button><button type="button" class="ws-small-button" id="saleNewCustomer">Thêm khách theo số điện thoại</button><div id="cartLines">${orderItems.map(({p,qty})=>`<div class="cart-line"><div><b>${esc(p.name)}</b><small>${money(p.price)} × ${qty}</small></div><div class="cart-qty"><button type="button" aria-label="Giảm ${esc(p.name)}" data-dec="${p.id}">−</button><b>${qty}</b><button type="button" aria-label="Tăng ${esc(p.name)}" data-add="${p.id}">＋</button></div></div>`).join('')||zeroState('Chưa có sản phẩm','Thêm thuốc ở danh sách bên trái.')}</div><div class="cart-total"><span>Tổng tiền</span><span>${money(orderItems.reduce((sum,x)=>sum+x.qty*x.p.price,0))}</span></div><div class="pv-cash"><label for="cashGiven">Khách đưa (₫, tùy chọn)</label>
+// Only in memory. Revisiting a cart always requires a fresh verification.
+const carts=[S.cart,new Map(),new Map()],cartForms=[{},{},{}];
+let cartIndex=0;
+function rememberCart(){
+  if(!$('#payMethod')||!S.cart.size)return;
+  cartForms[cartIndex]=Object.fromEntries(['payMethod','cashGiven','saleCustomer','customerPhone','rxCode'].map(id=>[id,$('#'+id).value]));
+}
+function restoreCart(){
+  for(const [id,value] of Object.entries(cartForms[cartIndex]))$('#'+id).value=value;
+  $('#payMethod').onchange();
+  $('#cashGiven').dispatchEvent(new Event('input'));
+}
+async function salesPage(){const viewVersion=S.renderVersion;await Promise.all([refreshProducts(),refreshCustomers()]);if(viewVersion!==S.renderVersion)return;salesRender();restoreCart()}
+function salesRender(){const products=S.products;const orderItems=[...S.cart.entries()].map(([id,qty])=>({p:S.products.find(p=>p.id===id),qty})).filter(x=>x.p);pageMount(`${buttons('Bán thuốc tại quầy','Ghi nhận giao dịch, đối chiếu tồn kho và xác nhận trách nhiệm chuyên môn.',`<button class="ws-btn soft" id="scanSale">▦ Tra cứu barcode</button>`)}<div class="cart-tabs" role="group" aria-label="Giỏ bán hàng">${carts.map((cart,i)=>`<button class="ws-btn ${i===cartIndex?'':'soft'}" aria-pressed="${i===cartIndex}" data-cart="${i}">Giỏ ${i+1} · ${cart.size}</button>`).join('')}<small>Giỏ tạm sẽ mất khi tải lại trang. Không giữ chỗ trong kho.</small></div><div class="ws-sale-grid"><section><div class="ws-filterbar"><input id="saleSearch" class="ws-input" type="search" autocomplete="off" aria-label="Tìm kiếm thuốc để bán" placeholder="Tìm theo tên thuốc, hoạt chất, mã vạch..."></div><div class="pv-sale-result" id="saleResultInfo" role="status" aria-live="polite"></div><div class="ws-product-grid">${products.map(p=>`<article class="ws-card sale-product" data-search="${esc(normalizeSearch(p.name+" "+p.active+" "+p.strength+" "+p.barcode+" "+p.sku))}"><div style="display:flex;justify-content:space-between;gap:8px"><b style="white-space:pre-line">${esc(p.name)}
+${esc(p.strength)}</b>${p.requires_rx?'<span class="pill orange">Rx</span>':''}</div><small>${esc(p.active)} · Có thể bán: ${p.sellable} ${esc(p.unit)}</small><div style="display:flex;justify-content:space-between;align-items:center"><b>${money(p.price)}</b><button class="ws-btn" data-add="${p.id}" ${!p.sellable?'disabled':''}>＋ Thêm</button></div></article>`).join('')||zeroState('Chưa có thuốc','Thêm sản phẩm trong Quản lý kho để bắt đầu bán hàng.')}</div><div id="saleNoResults" class="pv-sale-no-results" hidden>Không có sản phẩm phù hợp. Thử tìm bằng tên thuốc, hoạt chất hoặc mã vạch.</div></section><aside class="ws-card sale-cart"><h2 class="ws-section-title">Đơn bán mới <span class="pill green">Tại quầy</span></h2><label style="display:block;font-size:10px;margin:10px 0">Khách hàng (không bắt buộc)</label><select class="ws-select" id="saleCustomer" style="width:100%"><option value="">Khách lẻ</option>${S.customers.map(c=>`<option value="${c.id}">${esc(c.name)} · ${esc(c.phone||"Chưa có SĐT")}${c.purchases>=2?" · Khách thường xuyên":""}</option>`).join('')}</select><label>Số điện thoại khách<input class="ws-input" id="customerPhone" type="tel" placeholder="Nhập để tìm hồ sơ"></label><button type="button" class="ws-small-button" id="lookupPhone">Tìm khách</button><button type="button" class="ws-small-button" id="saleNewCustomer">Thêm khách theo số điện thoại</button><div id="cartLines">${orderItems.map(({p,qty})=>`<div class="cart-line"><div><b>${esc(p.name)}</b><small>${money(p.price)} × ${qty}</small></div><div class="cart-qty"><button type="button" aria-label="Giảm ${esc(p.name)}" data-dec="${p.id}">−</button><b>${qty}</b><button type="button" aria-label="Tăng ${esc(p.name)}" data-add="${p.id}">＋</button></div></div>`).join('')||zeroState('Chưa có sản phẩm','Thêm thuốc ở danh sách bên trái.')}</div><div class="cart-total"><span>Tổng tiền</span><span>${money(orderItems.reduce((sum,x)=>sum+x.qty*x.p.price,0))}</span></div><label for="payMethod">Thanh toán</label><select class="ws-select" id="payMethod"><option value="cash">Tiền mặt</option><option value="transfer">Chuyển khoản</option><option value="card">Thẻ</option></select>
+<small id="manualPay" hidden>Chỉ lưu đơn khi đã xác nhận nhận tiền. Hệ thống không tự đối soát.</small><div class="pv-cash"><label for="cashGiven">Khách đưa (₫, tùy chọn)</label>
 <div class="pv-pair"><input type="text" inputmode="numeric" class="ws-input" id="cashGiven" placeholder="Nhập tiền mặt"><button type="button" class="ws-small-button" id="cashExact">Đủ tiền</button></div>
 <output id="cashChange" aria-live="polite"></output></div>
 <div class="ws-banner warn">Thuốc kê đơn yêu cầu dược sĩ xác nhận có đơn hợp lệ và nhập mã đơn. Demo chưa tự xác thực đơn điện tử qua Bộ Y tế.</div><label class="ws-check"><input type="checkbox" id="saleVerified"> Tôi là người phụ trách và đã kiểm tra tình trạng thuốc, đơn kê và tư vấn phù hợp.</label><label class="ws-check"><input type="checkbox" id="rxVerified"> Đã kiểm tra đơn thuốc kê đơn hợp lệ (nếu có thuốc Rx).</label><label style="display:block;font-size:10px;margin:16px 0 7px">Mã đơn điện tử (bắt buộc nếu có thuốc Rx)</label><input class="ws-input" id="rxCode" placeholder="Mã đơn đã xác minh bên ngoài"><button class="ws-btn" style="width:100%;justify-content:center;margin-top:19px" id="checkoutButton" ${orderItems.length?'':'disabled'}>Hoàn tất đơn bán ↗</button></aside></div>`);const total=orderItems.reduce((total,x)=>total+x.qty*x.p.price,0);
 bindCash(total);
+$$('[data-cart]').forEach(b=>b.onclick=()=>{
+ const index=Number(b.dataset.cart);
+ if(S.checkoutPending||index===cartIndex)return;
+ rememberCart();
+ cartForms[cartIndex].request=S.checkoutRequest;
+ cartIndex=index;S.cart=carts[index];S.search='';
+ S.checkoutRequest=cartForms[index].request;
+ delete cartForms[index].request;
+ salesRender();restoreCart();
+});
+$('#payMethod').onchange=()=>{
+ const cash=$('#payMethod').value==='cash';
+ $('.pv-cash').hidden=!cash;$('#manualPay').hidden=cash;
+};
 if(orderItems.length){
   const jump=document.createElement('button');
   jump.className='ws-btn pv-cart-jump';jump.textContent='Xem giỏ · '+money(total);
@@ -259,9 +331,9 @@ $('#saleSearch').onkeydown=e=>{
   S.search=e.target.value='';modifyCart(matches[0].id,1);$('#saleSearch').focus();
 };
 $('#saleSearch').value=S.search;$('#saleSearch').oninput=e=>{S.search=e.target.value;filterSaleProducts()};$$('[data-add]').forEach(b=>b.onclick=()=>modifyCart(Number(b.dataset.add),1));$$('[data-dec]').forEach(b=>b.onclick=()=>modifyCart(Number(b.dataset.dec),-1));$('#lookupPhone').onclick=()=>{
- const phone=$('#customerPhone').value.replace(/\D/g,'');
+ const phone=phoneKey($('#customerPhone').value);
  if(!phone)return notify('Nhập số điện thoại khách hàng.',true);
- const matches=S.customers.filter(c=>c.phone && c.phone.replace(/\D/g,'')===phone);
+ const matches=S.customers.filter(c=>c.phone && phoneKey(c.phone)===phone);
  if(matches.length===1){$('#saleCustomer').value=matches[0].id;notify('Đã chọn '+matches[0].name);return}
  $('#saleCustomer').value='';
  if(matches.length>1)return notify('Có nhiều hồ sơ dùng số này. Vui lòng chọn theo tên.',true);
@@ -281,14 +353,20 @@ function filterSaleProducts(){
   const empty=$('#saleNoResults');
   if(empty)empty.hidden=shown>0||!S.products.length;
 }
-function modifyCart(pid,delta){if(S.checkoutPending)return;const p=S.products.find(x=>x.id===pid);if(!p)return;const next=Math.max(0,(S.cart.get(pid)||0)+delta);if(delta>0&&next>p.sellable)return notify('Số lượng vượt tồn kho có thể bán.',true);if(next)S.cart.set(pid,next);else S.cart.delete(pid);const selected=$('#saleCustomer')?.value||'';const rxCode=$('#rxCode')?.value||'';const customerPhone=$('#customerPhone')?.value||'';const search=$('#saleSearch')?.value||'';S.checkoutRequest=null;salesRender();$('#saleCustomer').value=selected;$('#rxCode').value=rxCode;$('#customerPhone').value=customerPhone;$('#saleSearch').value=search;S.search=search;filterSaleProducts();}
+function modifyCart(pid,delta){if(S.checkoutPending)return;const p=S.products.find(x=>x.id===pid);if(!p)return;const next=Math.max(0,(S.cart.get(pid)||0)+delta);if(delta>0&&next>p.sellable)return notify('Số lượng vượt tồn kho có thể bán.',true);if(next)S.cart.set(pid,next);else S.cart.delete(pid);if(!S.cart.size)cartForms[cartIndex]={};const selected=$('#saleCustomer')?.value||'';const rxCode=$('#rxCode')?.value||'';const customerPhone=$('#customerPhone')?.value||'';const search=$('#saleSearch')?.value||'';const tender=$('#cashGiven').value,method=$('#payMethod').value;
+S.checkoutRequest=null;salesRender();
+if(S.cart.size){
+ $('#payMethod').value=method;$('#payMethod').onchange();
+ $('#cashGiven').value=tender;$('#cashGiven').dispatchEvent(new Event('input'));
+}
+if(S.cart.size){$('#saleCustomer').value=selected;$('#rxCode').value=rxCode;$('#customerPhone').value=customerPhone;}$('#saleSearch').value=search;S.search=search;filterSaleProducts();}
 async function checkout(){
  if(S.checkoutPending||!S.cart.size)return;
  const checkoutBtn=$('#checkoutButton');if(!checkoutBtn||checkoutBtn.disabled)return;
  const items=[...S.cart.entries()].map(([product_id,qty])=>({product_id,qty,expected_price:S.products.find(p=>p.id===product_id).price}));
- const cash=parseCash($('#cashGiven').value);
+ const payment=$('#payMethod').value,cash=payment==='cash'?parseCash($('#cashGiven').value):null;
  if(Number.isNaN(cash) || (cash!==null && cash<items.reduce((n,x)=>n+x.qty*x.expected_price,0)))return notify('Kiểm tra lại số tiền khách đưa.',true);
- const data={items,customer_id:$('#saleCustomer').value||null,pharmacist_verified:$('#saleVerified').checked,rx_verified:$('#rxVerified').checked,prescription_code:$('#rxCode').value.trim()};
+ const data={items,payment,cash,customer_id:$('#saleCustomer').value||null,pharmacist_verified:$('#saleVerified').checked,rx_verified:$('#rxVerified').checked,prescription_code:$('#rxCode').value.trim()};
  if(!data.pharmacist_verified)return notify('Cần xác nhận kiểm tra đơn bán.',true);
  const signature=JSON.stringify(data);
  if(!S.checkoutRequest||S.checkoutRequest.signature!==signature)S.checkoutRequest={signature,key:globalThis.crypto?.randomUUID?.()||('sale_'+Date.now()+'_'+Math.random().toString(36).slice(2))};
@@ -296,7 +374,7 @@ async function checkout(){
  S.checkoutPending=true;if(checkoutBtn){checkoutBtn.disabled=true;checkoutBtn.textContent='Đang lưu đơn bán…'}
  try{
   const result=await api('/api/sales','POST',data);
-  S.checkoutRequest=null;S.cart.clear();
+  S.checkoutRequest=null;S.cart.clear();cartForms[cartIndex]={};
   notify(`Đã lưu đơn bán #${result.id} · ${money(result.total)}`);
   if(S.page==='sales'){
     try{await salesPage();if(S.page==='sales')await openReceipt(result.id)}
@@ -354,7 +432,7 @@ async function copilotPage(){
   const examples=()=>{
     const ai=info.configured;
     input.placeholder=ai?'Hỏi về kho hoặc doanh thu…':'Tên thuốc, số lô, từ khóa…';
-    const choices=ai?['Paracetamol còn bao nhiêu?','Lô nào hết hạn trong 30 ngày tới?','Thuốc nào dưới ngưỡng tồn?','Doanh thu 7 ngày qua?']:['Paracetamol','Vitamin C','PAR-0427'];
+    const choices=ai?['Paracetamol còn bao nhiêu?','Lô nào hết hạn trong 30 ngày tới?','Thuốc nào dưới ngưỡng tồn?','Doanh thu 7 ngày qua?']:['Paracetamol','PAR-0427','Lô nào hết hạn trong 30 ngày tới?','Thuốc nào dưới ngưỡng tồn?','Doanh thu 7 ngày qua?'];
     const box=$('#askExamples');
     box.replaceChildren();
     for(const choice of choices){
@@ -396,16 +474,35 @@ async function customersPage(){const viewVersion=S.renderVersion;await refreshCu
     row.hidden=($('#regularOnly').checked&&Number(row.dataset.orders)<2)||!text.includes(term);
   });
 };$('#newCustomer').onclick=()=>newCustomerModal();$$('[data-customer]').forEach(b=>b.onclick=()=>customerDetail(Number(b.dataset.customer)))}
-function newCustomerModal(atSale=false,phone=""){showModal('Thêm khách hàng',`<p>Chỉ lưu thông tin cần thiết, theo đúng mục đích sử dụng mà khách hàng đồng ý.</p><form id="customerForm"><label>Họ tên *</label><input class="ws-input" name="name" required><label>Số điện thoại</label><input class="ws-input" name="phone" value="${esc(phone)}" type="tel" maxlength="30" ${atSale?"required":""}><label class="ws-check"><input type="checkbox" id="customerConsent"> Khách hàng đã đồng ý rõ ràng việc lưu thông tin sức khỏe dưới đây cho mục đích chăm sóc/tư vấn.</label><div id="healthFields" hidden><label>Dị ứng (được khách khai báo)</label><textarea class="ws-textarea" name="allergies" placeholder="Để trống nếu chưa xác minh"></textarea><label>Thuốc đang sử dụng (khách khai báo)</label><textarea class="ws-textarea" name="reported_meds"></textarea><label>Lưu ý đã xác nhận</label><textarea class="ws-textarea" name="care_notes"></textarea></div><div class="modal-actions"><button type="button" class="ws-btn soft" id="cancelForm">Hủy</button><button class="ws-btn">Lưu hồ sơ</button></div></form>`,()=>{$('#cancelForm').onclick=closeModal;$('#customerConsent').onchange=e=>{$('#healthFields').hidden=!e.target.checked};$('#customerForm').onsubmit=event=>{event.preventDefault();const d=Object.fromEntries(new FormData(event.target));d.consent=$('#customerConsent').checked;if(!atSale)return runSave('/api/customers',d,()=>customersPage());
+function phoneKey(value){return value.replace(/\D/g,'').replace(/^84(?=\d{9}$)/,'0')}
+function newCustomerModal(atSale=false,phone="",customer=null){showModal(customer?'Sửa hồ sơ':'Thêm khách hàng',`<p>Chỉ lưu thông tin cần thiết, theo đúng mục đích sử dụng mà khách hàng đồng ý.</p><form id="customerForm"><label>Họ tên *</label><input class="ws-input" name="name" required><label>Số điện thoại</label><input class="ws-input" name="phone" value="${esc(phone)}" type="tel" maxlength="30" ${atSale?"required":""}><label class="ws-check"><input type="checkbox" id="customerConsent"> Khách hàng đã đồng ý rõ ràng việc lưu thông tin sức khỏe dưới đây cho mục đích chăm sóc/tư vấn.</label><div id="healthFields" hidden><label>Dị ứng (được khách khai báo)</label><textarea class="ws-textarea" name="allergies" placeholder="Để trống nếu chưa xác minh"></textarea><label>Thuốc đang sử dụng (khách khai báo)</label><textarea class="ws-textarea" name="reported_meds"></textarea><label>Lưu ý đã xác nhận</label><textarea class="ws-textarea" name="care_notes"></textarea></div><div class="modal-actions"><button type="button" class="ws-btn soft" id="cancelForm">Hủy</button><button class="ws-btn">Lưu hồ sơ</button></div></form>`,()=>{$('#cancelForm').onclick=closeModal;
+const consent=$('#customerConsent');
+if(customer){
+ for(const key of ['name','phone','allergies','reported_meds','care_notes'])$('#customerForm').elements.namedItem(key).value=customer[key]||'';
+ consent.checked=!!customer.consent;
+}
+consent.onchange=()=>{
+ $('#healthFields').hidden=!consent.checked;
+ for(const field of $$('#healthFields textarea')){
+   field.disabled=!consent.checked;
+   if(field.disabled)field.value='';
+ }
+};
+consent.onchange();
+$('#customerForm').onsubmit=event=>{event.preventDefault();const d=Object.fromEntries(new FormData(event.target));d.consent=$('#customerConsent').checked;if(customer){
+ if(customer.consent&&!d.consent&&!confirm('Lưu thay đổi sẽ xóa thông tin sức khỏe trong hồ sơ này. Tiếp tục?'))return;
+ return runSave('/api/customers/edit',{...d,id:customer.id},()=>customersPage());
+}
+if(!atSale)return runSave('/api/customers',d,()=>customersPage());
 const submit=event.target.querySelector('button:not([type="button"])');submit.disabled=true;
 (async()=>{try{
- const found=S.customers.filter(c=>c.phone && c.phone.replace(/\D/g,'')===d.phone.replace(/\D/g,''));
+ const found=S.customers.filter(c=>c.phone && phoneKey(c.phone)===phoneKey(d.phone));
  if(found.length){notify('Số điện thoại đã có trong danh sách khách hàng.',true);return}
  const saved=await api('/api/customers','POST',d);
  $('#saleCustomer').add(new Option(d.name+' · '+d.phone,saved.id));
  S.customers.unshift({...d,id:saved.id,purchases:0});$('#saleCustomer').value=saved.id;closeModal()
 }catch(e){notify(e.message,true)}finally{submit.disabled=false}})()}})}
-async function customerDetail(id){const c=S.customers.find(x=>x.id===id);if(!c)return;let history=[];try{history=(await api('/api/customers/'+id+'/history')).history}catch(e){return notify(e.message,true)}showModal('Hồ sơ khách hàng',`<h3>${esc(c.name)}</h3><p>Liên hệ: ${esc(c.phone||'Chưa có')}<br>Đồng ý lưu thông tin sức khỏe: ${c.consent?'Đã có ('+esc(c.consent_at||'')+')':'Chưa có'}</p>${c.consent?`<div class="ws-banner"><b>Dị ứng khai báo:</b> ${esc(c.allergies||'Chưa ghi nhận')}<br><b>Thuốc đang dùng khai báo:</b> ${esc(c.reported_meds||'Chưa ghi nhận')}<br><b>Ghi chú:</b> ${esc(c.care_notes||'Chưa ghi nhận')}</div>`:''}<h3 class="ws-section-title">Lịch sử mua hàng & đơn thuốc</h3><div class="ws-batch-list">${history.map(s=>`<div class="ws-batch"><div><b>Đơn PV-${String(s.id).padStart(5,'0')} · ${money(s.total)}</b><small>${esc(s.created_at.slice(0,16).replace('T',' '))} · ${esc(s.items)}${s.prescription_code?' · Mã đơn: '+esc(s.prescription_code):''}</small></div></div>`).join('')||zeroState('Chưa có lịch sử mua','Lịch sử sẽ hiển thị khi gắn khách hàng vào đơn bán.')}</div><div class="modal-actions">${isAdmin()?`<button class="ws-btn danger" id="deleteCustomer">Xóa hồ sơ</button>`:''}<button class="ws-btn soft" id="closeDetail">Đóng</button></div>`,()=>{$('#closeDetail').onclick=closeModal;if($('#deleteCustomer'))$('#deleteCustomer').onclick=async()=>{if(!confirm('Xóa hồ sơ này? Dữ liệu khách hàng sẽ được bỏ khỏi các đơn hàng cũ.'))return;try{await api('/api/customers/'+id,'DELETE');closeModal();notify('Đã xóa hồ sơ khách hàng.');customersPage()}catch(e){notify(e.message,true)}}})}
+async function customerDetail(id){const c=S.customers.find(x=>x.id===id);if(!c)return;let history=[];try{history=(await api('/api/customers/'+id+'/history')).history}catch(e){return notify(e.message,true)}showModal('Hồ sơ khách hàng',`<h3>${esc(c.name)}</h3><p>Liên hệ: ${esc(c.phone||'Chưa có')}<br>Đồng ý lưu thông tin sức khỏe: ${c.consent?'Đã có ('+esc(c.consent_at||'')+')':'Chưa có'}</p>${c.consent?`<div class="ws-banner"><b>Dị ứng khai báo:</b> ${esc(c.allergies||'Chưa ghi nhận')}<br><b>Thuốc đang dùng khai báo:</b> ${esc(c.reported_meds||'Chưa ghi nhận')}<br><b>Ghi chú:</b> ${esc(c.care_notes||'Chưa ghi nhận')}</div>`:''}<h3 class="ws-section-title">Lịch sử mua hàng & đơn thuốc</h3><div class="ws-batch-list">${history.map(s=>`<div class="ws-batch"><div><b>Đơn PV-${String(s.id).padStart(5,'0')} · ${money(s.total)}</b><small>${esc(s.created_at.slice(0,16).replace('T',' '))} · ${esc(s.items)}${s.prescription_code?' · Mã đơn: '+esc(s.prescription_code):''}</small></div></div>`).join('')||zeroState('Chưa có lịch sử mua','Lịch sử sẽ hiển thị khi gắn khách hàng vào đơn bán.')}</div><div class="modal-actions">${isAdmin()?`<button class="ws-btn" id="editCustomer">Sửa hồ sơ</button><button class="ws-btn danger" id="deleteCustomer">Xóa hồ sơ</button>`:''}<button class="ws-btn soft" id="closeDetail">Đóng</button></div>`,()=>{$('#closeDetail').onclick=closeModal;if($('#editCustomer'))$('#editCustomer').onclick=()=>newCustomerModal(false,'',c);if($('#deleteCustomer'))$('#deleteCustomer').onclick=async()=>{if(!confirm('Xóa hồ sơ này? Dữ liệu khách hàng sẽ được bỏ khỏi các đơn hàng cũ.'))return;try{await api('/api/customers/'+id,'DELETE');closeModal();notify('Đã xóa hồ sơ khách hàng.');customersPage()}catch(e){notify(e.message,true)}}})}
 let historyVersion=0;
 async function historyPage(page=1,q=''){
   const version=++historyVersion, viewVersion=S.renderVersion;

@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+import re
 from datetime import date,timedelta
 
 INTENTS=('lookup','low','expiry','expired','hold','revenue','references','unsupported')
@@ -63,6 +64,19 @@ def plan(question,key,model):
         conn.close()
 
 
+def local_plan(question):
+    text=' '.join(question.strip(' ?!.').split())
+    fixed={'thuoc nao duoi nguong ton':'low','thuoc nao can nhap them':'low',
+           'lo nao da het han':'expired','lo nao dang cach ly':'hold',
+           'doanh thu hom nay':'revenue'}
+    if text in fixed:return dict(intent=fixed[text],days=1,term='')
+    for intent,pattern in [('revenue',r'doanh thu (\d{1,2}) ngay qua'),
+                           ('expiry',r'lo nao het han trong (\d{1,2}) ngay toi')]:
+        match=re.fullmatch(pattern,text)
+        if match and int(match[1])>0:return dict(intent=intent,days=int(match[1]),term='')
+    return None
+
+
 def summary(c,ph,task,normalize):
     intent=task['intent']
     days=task['days']
@@ -73,7 +87,7 @@ def summary(c,ph,task,normalize):
     if intent=='revenue':
         if term:return 'Chỉ hỗ trợ tổng doanh thu toàn nhà thuốc. Xem Báo cáo bán hàng để lọc sản phẩm.'
         start=(today-timedelta(days=days-1)).isoformat()
-        count,total=c.execute("""SELECT COUNT(*),COALESCE(SUM(total),0) FROM sales
+        count,total=c.execute("""SELECT COUNT(*),COALESCE(SUM(total),0) FROM posted_sales
             WHERE pharmacy_id=? AND created_at>=? AND created_at<?""",
             (ph,start,(today+timedelta(days=1)).isoformat())).fetchone()
         return f'Doanh thu toàn nhà thuốc • {start} đến {today}\n{count} đơn · {total:,} ₫'.replace(',','.')

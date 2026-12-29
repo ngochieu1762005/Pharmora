@@ -1,0 +1,13 @@
+[Unit]
+Description=Verified daily Pharmora snapshot
+After=pharmora.service
+
+[Service]
+Type=oneshot
+UMask=0077
+WorkingDirectory=/opt/Pharmora
+ExecStart=/usr/bin/python3 tools/backup.py --daily
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full

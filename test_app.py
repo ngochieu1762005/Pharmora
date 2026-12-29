@@ -380,7 +380,7 @@ class ApiTests(unittest.TestCase):
         staff.login(creds['email'])
 
     def test_backup_and_reopen(self):
-        from tools.backup import snapshot
+        from tools.backup import snapshot,daily
         from contextlib import closing
         import sqlite3
         client=Client(self.base);client.register('snapshot@test.vn','Kiểm tra sao lưu')
@@ -390,6 +390,9 @@ class ApiTests(unittest.TestCase):
             with closing(sqlite3.connect(backup)) as restored:
                 self.assertEqual(restored.execute("SELECT COUNT(*) FROM pharmacies WHERE name='Bản chụp'").fetchone()[0],1)
                 self.assertEqual(restored.execute('PRAGMA integrity_check').fetchone()[0],'ok')
+            for i in range(15):daily(server.DB_FILE,tmp)
+            self.assertEqual(len(list((Path(tmp)/'daily').glob('*.sqlite3'))),14)
+            self.assertTrue(backup.exists())
             with self.assertRaises(FileNotFoundError):snapshot(Path(tmp)/'missing.db',tmp)
         server.init_database()
         self.assertEqual(client.req('/api/me')[1]['user']['pharmacy_name'],'Bản chụp')
@@ -459,5 +462,49 @@ class ApiTests(unittest.TestCase):
             self.assertIn('Cetirizine',ask(a,'expired'))
             self.assertNotIn('Vitamin C',ask(b,'expiry'))
             self.assertIn('không chẩn đoán',ask(a,'unsupported'))
+
+
+    def test_ledger_and_recall(self):
+        a=Client(self.base)
+        a.register('ledger@test.vn','Test ledger')
+        def post(path,**data):
+            status,result=a.req('/api/'+path,data,'POST')
+            self.assertLess(status,300,result)
+            return result
+        pid=post('products',name='Item',price=30000,reorder_point=25)['id']
+        for cost,lot in [(10000,'LotA'),(20000,'lota')]:
+            post('stock/import',product_id=pid,qty=2,pack_size=5,lot=lot,expires='2090-01-01',cost=cost*5,supplier='ABC')
+        self.assertEqual(a.req('/api/forecast')[1]['rows'][0]['suggested'],5)
+        sale=dict(items=[dict(product_id=pid,qty=2)],payment='cash',cash=50000,pharmacist_verified=True)
+        self.assertEqual(a.req('/api/sales',sale,'POST')[0],400)
+        sale['cash']=100000
+        sid=post('sales',**sale)['id']
+        self.assertEqual(a.req('/api/receipt?id='+str(sid))[1]['cash'],100000)
+        post('finance/expense',reason='Electricity',amount=1000)
+        f=a.req('/api/reports')[1]['finance']
+        self.assertEqual(f['cost']['total'],30000)
+        self.assertEqual(f['suppliers'][0]['total'],300000)
+        self.assertEqual(f['expenses'][0]['amount'],1000)
+        self.assertEqual(f['payments'][0]['total'],60000)
+        self.assertIn('60.000',post('copilot',question='Doanh thu 7 ngày qua?',use_ai=False)['answer'])
+        self.assertIn('Xin chào',post('copilot',question='Chào bạn!',use_ai=False)['answer'])
+        self.assertEqual(post('recalls',lot='LOTA',reason='Test recall')['matched'],1)
+        void=dict(id=sid,reason='Test cancellation',not_delivered=True)
+        post('sales/void',**void)
+        self.assertEqual(a.req('/api/sales/void',void,'POST')[0],409)
+        self.assertEqual(a.req('/api/reports')[1]['revenue'],0)
+        product=a.req('/api/products')[1]['products'][0]
+        self.assertEqual((product['stock'],product['sellable']),(20,0))
+        self.assertEqual(a.req('/api/forecast')[1]['rows'][0]['sold_30d'],0)
+
+    def test_customer_phone_and_revocation(self):
+        a=Client(self.base)
+        a.register('contacts@test.vn','Test CRM')
+        cid=a.req('/api/customers',dict(name='An',phone='0901234567',consent=True,allergies='test'),'POST')[1]['id']
+        data=dict(name='Anh',phone='+84 901 234 567')
+        self.assertEqual(a.req('/api/customers',data,'POST')[0],409)
+        self.assertLess(a.req('/api/customers/edit',dict(data,id=cid),'POST')[0],300)
+        c=a.req('/api/customers')[1]['customers'][0]
+        self.assertEqual((c['name'],c['consent_at'],c['allergies']),('Anh',None,''))
 
 if __name__=='__main__':unittest.main()

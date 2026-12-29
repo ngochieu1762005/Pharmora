@@ -1439,3 +1439,13 @@ body.workspace-page,body.workspace-page *,body.workspace-page *::before,body.wor
 }
 body.workspace-page input::file-selector-button,body.workspace-page input::placeholder,
 body.workspace-page textarea::placeholder{font-family:var(--pv-font)!important}
+.finance{margin-top:20px;padding:22px;min-width:0}
+.finance .ws-table-wrap{margin:16px 0}
+#paper{width:auto}
+.pv-cash[hidden],#manualPay[hidden],#healthFields[hidden]{display:none!important}
+@media print{
+ #printReceipt.paper58{width:48mm;font-size:10px}
+ #printReceipt.paper80{width:70mm;font-size:12px}
+ #printReceipt:is(.paper58,.paper80) :is(.cart-total,.pv-pair){font-size:inherit;flex-wrap:wrap;break-inside:avoid}
+}
+.cart-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 18px}.cart-tabs small{color:#526b66}

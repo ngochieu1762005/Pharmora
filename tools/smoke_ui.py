@@ -54,11 +54,43 @@ def check(browser,width,client):
     p.select_option('#stockScope','')
     p.fill('#inventorySearch','PAR-0427')
     assert p.locator('[data-detail]').count()==1
+    if os.getenv('TEST_OCR'):
+        import base64
+        p.click('#ocrOpen')
+        images=[]
+        for code in ('12345','67890'):
+            png=p.evaluate("""code=>{
+                const c=document.createElement('canvas');c.width=900;c.height=240;
+                const ctx=c.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,900,240);
+                ctx.fillStyle='black';ctx.font='56px sans-serif';ctx.fillText('LOT '+code,50,90);
+                ctx.fillText('EXP 12/11/2030',50,180);return c.toDataURL().split(',')[1];
+            }""",code)
+            images.append(dict(name=code+'.png',mimeType='image/png',buffer=base64.b64decode(png)))
+        p.set_input_files('#ocrFile',images)
+        p.click('#ocrRun')
+        p.wait_for_selector('#labels',timeout=30000)
+        assert '12345' in p.inner_text('#ocrResult')
+        p.select_option('#labels','1')
+        assert '67890' in p.inner_text('#ocrResult')
+        p.click('#clearLabels')
+        p.click('#modalClose')
     nav('sales','#saleSearch')
     p.fill('#saleSearch','8936000000106')
     p.press('#saleSearch','Enter')
     p.locator('#cashGiven').press_sequentially('10000')
     assert p.input_value('#cashGiven')=='10.000'
+    p.fill('#saleSearch','8936000000106')
+    p.press('#saleSearch','Enter')
+    assert p.input_value('#cashGiven')=='10.000'
+    p.locator('[data-dec]').first.click()
+    p.select_option('#payMethod','transfer')
+    assert not p.is_visible('#cashGiven')
+    p.click('[data-cart="1"]')
+    assert p.input_value('#cashGiven')==''
+    p.click('[data-cart="0"]')
+    assert p.input_value('#payMethod')=='transfer'
+    assert p.input_value('#cashGiven')=='10.000'
+    p.select_option('#payMethod','cash')
     for value in ('10.000','10000','10,000','10 000'):
         p.fill('#cashGiven',value)
         assert p.inner_text('#cashChange')=='Tiền trả lại 3.500 ₫'
@@ -87,6 +119,11 @@ def check(browser,width,client):
     p.locator('[data-sale]').first.click()
     p.click('#finishReceipt')
     nav('reports','.pv-series progress')
+    p.click('#addExpense')
+    p.fill('#amount','25000')
+    p.fill('#reason','Điện nước')
+    p.click('#ledger button')
+    p.wait_for_selector('.finance:has-text("Điện nước")')
     with p.expect_download() as result:p.click('#downloadReport')
     assert 'Paracetamol' in result.value.path().read_text(encoding='utf-8-sig')
     p.click('[data-days="1"]')
@@ -96,6 +133,16 @@ def check(browser,width,client):
     p.fill('[name=q]','PAR-0427')
     p.click('#period button[type=submit],#period button:not([type])')
     p.wait_for_function("document.querySelector('.ws-table tbody').innerText.includes('Đơn bán')&&!document.querySelector('.ws-table tbody').innerText.includes('Tồn đầu')")
+    nav('history','[data-sale]')
+    p.locator('[data-sale]').first.click()
+    p.select_option('#paper','58')
+    p.click('#voidOrder')
+    p.check('#undelivered')
+    p.fill('#reason','Đơn thử nghiệm')
+    with p.expect_response('**/api/sales/void') as response:
+        p.click('#ledger button')
+    assert response.value.ok
+    p.wait_for_selector('#ledger',state='detached')
     nav('settings','#ocrHealth')
     p.on('dialog',lambda dlg:dlg.accept())
     p.click('[data-enable=true], [data-enable=false]')

@@ -4,6 +4,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 import os
+import re
 import sqlite3
 import tempfile
 
@@ -28,9 +29,22 @@ def snapshot(source,directory):
         temp.unlink(missing_ok=True)
 
 
+def daily(source,directory):
+    folder=Path(directory)/'daily'
+    dest=snapshot(source,folder)
+    # Only rotate verified snapshots in the dedicated daily folder.
+    copies=sorted(path for path in folder.iterdir() if
+                  re.fullmatch(r'pharmavision-[0-9]{8}T[0-9]{6}-[0-9]{6}Z\.sqlite3',path.name))
+    for old in copies[:-14]:
+        if old!=dest and old.is_file() and not old.is_symlink():
+            old.unlink()
+    return dest
+
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--db',default=os.getenv('PHARMAVISION_DB','/var/lib/pharmora/pharmavision.sqlite3'))
     parser.add_argument('--out',default='/var/backups/pharmora')
+    parser.add_argument('--daily',action='store_true')
     args=parser.parse_args()
-    print(snapshot(args.db,args.out))
+    print((daily if args.daily else snapshot)(args.db,args.out))

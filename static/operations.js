@@ -15,7 +15,7 @@ function saveCsv(name,rows){
   setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }
 
-const moveTypes={initial:'Tồn đầu',import:'Nhập kho',sale:'Bán hàng',adjust:'Kiểm kê'};
+const moveTypes={initial:'Tồn đầu',import:'Nhập kho',sale:'Bán hàng',adjust:'Kiểm kê',void:'Hủy đơn'};
 let reportVersion=0;
 function timeFilter(d,moves){
   return `<form id="period" class="ws-card pv-period">
@@ -46,9 +46,9 @@ async function periodPage(moves=false,params={}){
   const header=buttons(title,description,`<button class="ws-btn soft" id="crossPage">${moves?'Báo cáo bán hàng':'Nhật ký kho'}</button>
     <button class="ws-btn" id="downloadReport">↓ ${download}</button>`)+timeFilter(d,moves);
   const productColumns=['Sản phẩm','Đơn vị','Số đơn','Số lượng','Doanh thu (₫)'];
-  const movementColumns=['Thời gian','Sản phẩm','Lô','Loại','Thay đổi','Người ghi','Lý do'];
+  const movementColumns=['Thời gian','Sản phẩm','Lô','Loại','Thay đổi','Người ghi','Lý do','Giá nhập (₫)'];
   const items=moves?d.rows.map(r=>[r.created_at.slice(0,16).replace('T',' '),r.name,r.lot,moveTypes[r.kind]||r.kind,
-    (r.change_qty>0?'+':'')+r.change_qty+' '+r.unit,r.actor||'Hệ thống',r.reason])
+    (r.change_qty>0?'+':'')+r.change_qty+' '+r.unit,r.actor||'Hệ thống',r.reason,r.purchase_price||'—'])
     :d.products.map(r=>[r.name,r.unit,r.orders,r.qty,r.amount]);
   const empty=zeroState('Chưa có giao dịch phù hợp','Chọn khoảng thời gian khác hoặc kiểm tra lại bộ lọc.');
   if(moves){
@@ -76,6 +76,7 @@ async function periodPage(moves=false,params={}){
       <section class="ws-card ws-table-card"><h2 class="ws-section-title">Doanh thu theo sản phẩm</h2>
       ${items.length?dataTable(productColumns,items.map(row=>[...row.slice(0,4),money(row[4])])):empty}</section></div>`);
   }
+  if(d.finance)renderFinance(d,params);
   $('#crossPage').onclick=()=>changePage(moves?'reports':'movements');
   const form=$('#period');
   form.onsubmit=e=>{e.preventDefault();periodPage(moves,Object.fromEntries(new FormData(form))).catch(loadError)};
@@ -93,6 +94,52 @@ async function periodPage(moves=false,params={}){
   };
 }
 
+const payLabels={cash:'Tiền mặt',transfer:'Chuyển khoản',card:'Thẻ',unknown:'Chưa ghi nhận'};
+function renderFinance(d,params){
+  const f=d.finance,expense=f.expenses.reduce((sum,e)=>sum+e.amount,0);
+  const gross=d.revenue-(f.cost.total||0);
+  const sections=[
+    [['Thanh toán','Doanh thu'],f.payments.map(x=>[payLabels[x.payment],money(x.total)])],
+    [['Người duyệt','Số đơn','Doanh thu'],f.staff.map(x=>[x.full_name,x.orders,money(x.total)])],
+    [['Nhà cung cấp','Lần nhập','Giá trị đã biết'],f.suppliers.map(x=>[x.supplier||'Chưa ghi',x.entries,money(x.total)])],
+    [['Ngày','Khoản chi','Số tiền'],f.expenses.map(x=>[x.created_at.slice(0,10),x.label,money(x.amount)])]
+  ];
+  $('.workspace-notice').insertAdjacentHTML('beforebegin',`
+  <section class="ws-card finance">
+    <h2 class="ws-section-title">Tài chính · ${d.start} – ${d.end}</h2>
+    <p>Giá vốn bình quân từng lô, làm tròn đến đồng. Số liệu ước tính vì các lần nhập cũ có thể thiếu giá. Tồn hiện tại gồm cả hàng cách ly và hết hạn.</p>
+    ${dataTable(['Chỉ tiêu','Giá trị'],[
+      ['Giá vốn hàng bán',f.cost.missing?'Thiếu giá vốn':money(f.cost.total||0)],
+      ['Lãi gộp',f.cost.missing?'—':money(gross)],
+      ['Chi phí đã ghi',money(expense)],
+      ['Lãi gộp trừ chi phí đã ghi',f.cost.missing?'—':money(gross-expense)],
+      ['Tồn hiện tại có giá vốn',money(f.stock.total||0)+' · '+(f.stock.missing||0)+' lô thiếu giá']
+    ])}
+    <button class="ws-btn" id="addExpense">Ghi chi phí hôm nay</button>
+    ${sections.filter(([,rows])=>rows.length).map(([cols,rows])=>dataTable(cols,rows)).join('')}
+  </section>`);
+  $('#addExpense').onclick=()=>ledgerModal(null,()=>periodPage(false,params));
+}
+
+function ledgerModal(id,after){
+  showModal(id?'Hủy đơn #'+id:'Ghi chi phí hôm nay',`<form id="ledger">
+    ${id?'<label class="ws-check"><input required type="checkbox" id="undelivered"> Hàng chưa giao và còn nguyên tại quầy. Hủy sẽ hoàn tồn đúng lô, không tự hoàn tiền.</label>':
+      '<label for="amount">Số tiền (₫)</label><input class="ws-input" inputmode="numeric" required id="amount">'}
+    <label for="reason">${id?'Lý do hủy':'Nội dung chi'}</label>
+    <input class="ws-input" id="reason" minlength="4" maxlength="200" required>
+    <div class="modal-actions"><button class="ws-btn" type="submit">${id?'Xác nhận hủy đơn':'Lưu khoản chi'}</button></div></form>`,()=>{
+    if(!id)bindVndInput($('#amount'));
+    $('#ledger').onsubmit=e=>{
+      e.preventDefault();
+      const reason=$('#reason').value;
+      if(id)return runSave('/api/sales/void',{id,reason,not_delivered:$('#undelivered').checked},after);
+      const amount=parseCash($('#amount').value);
+      if(!(amount>0))return notify('Số tiền không hợp lệ.',true);
+      return runSave('/api/finance/expense',{reason,amount},after);
+    };
+  });
+}
+
 async function openReceipt(id){
   const view=S.renderVersion;
   const order=await api('/api/receipt?id='+id);
@@ -106,9 +153,17 @@ async function openReceipt(id){
       <small>${l.qty} ${esc(l.unit)} × ${money(l.unit_price)}</small></div><b>${money(l.qty*l.unit_price)}</b></div>`).join('')}
     <div class="cart-total"><span>Tổng cộng</span>${money(order.total)}</div>
     ${order.prescription_code?`<p>Mã đơn do người bán nhập: ${esc(order.prescription_code)} (chưa xác minh điện tử)</p>`:''}
+    <p>${payLabels[order.payment]}${order.cash!=null?' · Nhận '+money(order.cash)+' · Trả lại '+money(order.cash-order.total):''}</p>
     <small>Phiếu bán hàng nội bộ · Không thay thế hóa đơn điện tử.</small></div>
-    <div class="modal-actions"><button class="ws-btn soft" id="finishReceipt">Đóng</button>
+    <div class="modal-actions">${isAdmin()?'<button class="ws-btn danger" id="voidOrder">Hủy đơn chưa giao</button>':''}
+    <select class="ws-select" id="paper" aria-label="Khổ in"><option value="">Mặc định</option><option value="58">K58</option><option value="80">K80</option></select>
+    <button class="ws-btn soft" id="finishReceipt">Đóng</button>
     <button class="ws-btn" id="printSale">In phiếu / Lưu PDF</button></div>`,()=>{
+      $('#paper').onchange=e=>$('#printReceipt').className='paper'+e.target.value;
+      if($('#voidOrder'))$('#voidOrder').onclick=()=>{
+        closeModal();
+        ledgerModal(order.id,()=>changePage('history'));
+      };
       $('#finishReceipt').onclick=closeModal;
       $('#printSale').onclick=()=>window.print();
     });
