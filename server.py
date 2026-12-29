@@ -443,6 +443,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             path=urlsplit(self.path).path
+            if path in ('/api/sepay','/api/sepay/'):
+                return self.reply(405,{'error':'Webhook SePay chỉ nhận POST có chữ ký. Để kiểm tra máy chủ, mở /api/health.'},{'Allow':'POST'})
             if path.startswith('/api/'):
                 result=self.get_api(path,parse_qs(urlsplit(self.path).query))
                 self.reply(200,result)
@@ -590,7 +592,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if not self.origin_ok():raise ApiError(403,'Nguồn yêu cầu không được chấp nhận.')
             path=urlsplit(self.path).path
-            if path=='/api/sepay':
+            if path in ('/api/sepay','/api/sepay/'):
                 payload=self.json_body()
                 with database() as c:
                     ok=self.transaction(c,lambda:features.webhook(c,self.headers,self.raw_body,payload))

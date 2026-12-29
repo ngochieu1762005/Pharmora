@@ -562,6 +562,15 @@ class ApiTests(unittest.TestCase):
         for token,want in [('',400),(code,400),(recovery,200),(recovery,400)]:
             self.assertEqual(a.req('/api/login',dict(user,otp=token),'POST')[0],want)
 
+    def test_sepay_browser_and_trailing_slash(self):
+        a=Client(self.base)
+        for path in ('/api/sepay','/api/sepay/'):
+            status,data=a.req(path)
+            self.assertEqual(status,405)
+            self.assertIn('/api/health',data['error'])
+            self.assertEqual(a.req(path,{},'POST')[0],403)
+        self.assertEqual(a.req('/api/health'),(200,{'ok':True}))
+
     def test_bank_confirmation(self):
         import hashlib,hmac,time
         from unittest.mock import patch
