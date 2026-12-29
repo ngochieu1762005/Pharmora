@@ -40,6 +40,15 @@ def check(browser,width,client):
         p.wait_for_selector('#inventorySearch')
         assert p.locator('[data-detail]').count()==1
     nav('inventory','#inventorySearch')
+    for button,name in [('#productOpen','price'),('#stockOpen','cost')]:
+        p.click(button)
+        field=p.locator(f'input[name={name}]')
+        field.fill('')
+        field.press_sequentially('1234567')
+        assert field.input_value()=='1.234.567'
+        field.press('Backspace')
+        assert field.input_value()=='123.456'
+        p.click('#modalClose')
     p.select_option('#stockScope','expired')
     assert p.locator('[data-detail]').count()==1
     p.select_option('#stockScope','')
@@ -48,6 +57,8 @@ def check(browser,width,client):
     nav('sales','#saleSearch')
     p.fill('#saleSearch','8936000000106')
     p.press('#saleSearch','Enter')
+    p.locator('#cashGiven').press_sequentially('10000')
+    assert p.input_value('#cashGiven')=='10.000'
     for value in ('10.000','10000','10,000','10 000'):
         p.fill('#cashGiven',value)
         assert p.inner_text('#cashChange')=='Tiền trả lại 3.500 ₫'
@@ -56,6 +67,7 @@ def check(browser,width,client):
     p.fill('#cashGiven','10.00')
     assert 'Nhập số tiền' in p.inner_text('#cashChange')
     p.click('#cashExact')
+    assert p.input_value('#cashGiven')=='6.500'
     assert p.inner_text('#cashChange')=='Tiền trả lại 0 ₫'
     p.click('[data-dec]')
     p.fill('#saleSearch','8936000000101')

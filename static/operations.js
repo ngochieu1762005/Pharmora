@@ -122,14 +122,48 @@ function parseCash(value){
   return Number.isSafeInteger(amount)?amount:NaN;
 }
 
+function bindVndInput(field){
+  const digits=s=>s.replace(/\D/g,'');
+  let editingGrouped=false;
+  field.addEventListener('beforeinput',e=>{
+    const text=field.value, pos=field.selectionStart;
+    editingGrouped=text.includes('.') && Number.isSafeInteger(parseCash(text)) &&
+      (e.inputType.startsWith('delete') || (e.inputType==='insertText' && /^\d+$/.test(e.data)));
+    if(!editingGrouped || pos!==field.selectionEnd)return;
+    // Delete the adjacent digit too when the caret is next to a grouping dot.
+    if(e.inputType==='deleteContentBackward' && text[pos-1]==='.')field.setSelectionRange(pos-2,pos);
+    if(e.inputType==='deleteContentForward' && text[pos]==='.')field.setSelectionRange(pos,pos+2);
+  });
+  function format(e){
+    const raw=field.value;
+    const regroup=editingGrouped && /^[\d.]+$/.test(raw);
+    editingGrouped=false;
+    if(e?.isComposing)return;
+    const amount=parseCash(regroup?digits(raw):raw);
+    field.setCustomValidity(Number.isNaN(amount)?'Nhập số tiền nguyên, ví dụ 10.000.':'');
+    if(amount===null || Number.isNaN(amount))return;
+    const formatted=amount.toLocaleString('vi-VN');
+    if(raw===formatted)return;
+    const right=digits(raw.slice(field.selectionStart)).length;
+    field.value=formatted;
+    let pos=formatted.length;
+    for(let left=right;left>0 && pos>0;)if(formatted[--pos]!=='.')left--;
+    field.setSelectionRange(pos,pos);
+  }
+  field.addEventListener('input',format);
+  field.addEventListener('compositionend',()=>field.dispatchEvent(new Event('input')));
+  format();
+}
+
 function bindCash(total){
   const cash=$('#cashGiven'),result=$('#cashChange');
+  bindVndInput(cash);
   cash.oninput=()=>{
     const amount=parseCash(cash.value),diff=amount-total;
     result.textContent=amount===null?'':Number.isNaN(amount)?'Nhập số tiền như 10000 hoặc 10.000.':
       diff<0?'Còn thiếu '+money(-diff):'Tiền trả lại '+money(diff);
   };
-  $('#cashExact').onclick=()=>{cash.value=total;cash.oninput()};
+  $('#cashExact').onclick=()=>{cash.value=total;cash.dispatchEvent(new Event('input'))};
 }
 
 function bindStaff(){
